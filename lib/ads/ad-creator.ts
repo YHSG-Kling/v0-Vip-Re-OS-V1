@@ -608,7 +608,8 @@ export async function approveCreativeVariation(
         const { brandChatgptImage } = await import("./chatgpt-campaign")
         const branded = await brandChatgptImage(brokerageId, existing.media_asset_url, logo)
         if (!branded) return { success: false, error: "The logo could not be added to the picture, so nothing was approved." }
-        const { data: put, error: putErr } = await svc.from("ad_creative_variations").update({ media_asset_url: branded }).eq("id", variationId).eq("brokerage_id", brokerageId).select("id")
+        // the session client, like every other write on this approval (RLS applies)
+        const { data: put, error: putErr } = await supabase.from("ad_creative_variations").update({ media_asset_url: branded }).eq("id", variationId).eq("brokerage_id", brokerageId).select("id")
         if (putErr || !put?.length) return { success: false, error: "The branded picture could not be saved, so nothing was approved." }
       }
     }

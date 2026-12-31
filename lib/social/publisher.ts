@@ -356,7 +356,7 @@ async function downloadMedia(params: PublishParams, i: number): Promise<Media> {
   const ext = url.split(/[?#]/)[0].split(".").pop()?.toLowerCase() ?? ""
   // The stored kind stands, whatever the CDN calls the bytes.
   const type = /^(image|video)\//.test(header) && (!known || header.startsWith(`${known}/`)) ? header : MIME[ext] ?? (known === "video" ? "video/mp4" : known === "image" ? "image/jpeg" : undefined)
-  if (!type) throw notSent("The media file", "it is neither a photo nor a video this connector recognises")
+  if (!type) throw notSent("The media file", "it is neither a photo nor a video this connector recognizes")
   return { bytes: res.data, type, kind: type === "image/gif" ? "gif" : known ?? (type.startsWith("video/") ? "video" : "image") }
 }
 

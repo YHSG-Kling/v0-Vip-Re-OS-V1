@@ -21,7 +21,7 @@
  *            on the action ledger and lib/billing/phone-plan-resolve.ts readTelephoneSpend counts every other claim in flight;
  *   FP1-n1   setTelephoneSpendCapAction replaced billing_metadata wholesale — app/actions/phone-provisioning.ts compares-and-sets;
  *   FP1-n2   a re-claim came back without its detail — lib/kernel/action-ledger.ts rereadWinner (a settle's governancePatch);
- *   FP1-n5   updateUser had no rank rule — it asks the SAME rule revokeMemberAccess asks (memberRankRefusal, authorityRankOf);
+ *   FP1-n5   updateUser had no rank rule — it asks the SAME rule revokeMemberAccess asks (authorizeMemberRankChange, authorityRankOf);
  *   FP1-n3   provider_metadata writers on ai_video_projects did not move updated_at — a stripped-source scan of the five writers.
  *
  * THE MODEL OF POSTGREST'S max-rows: the wrapped client answers at most 1,000 rows per request whatever `.limit()` asked,
@@ -492,11 +492,11 @@ async function partTeam() {
   // WORDING MOVED (wave 160 lane LV-COMMS r5): the rule moved from update-user.ts to lib/auth/role-grants.ts, unchanged, so the
   // supervisor doors ask it too. Still written once, asked by both doors here; control: a second copy in the door file is counted.
   const rg = stripComments(raw("lib/auth/role-grants.ts"))
-  const once = (door: string) => (rg.match(/function memberRankRefusal\(/g) ?? []).length === 1 && (door.match(/memberRankRefusal\(/g) ?? []).length === 2 && !/function\s+memberRankRefusal|authorityRankOf\(/.test(door)
-  check("FP1-n5 CONTROL: a second copy of the rule in the door file is caught", !once(uu + "\nasync function memberRankRefusal() {}"))
-  check("FP1-n5 ONE RULE (stripped source): the rank comparison is written once (memberRankRefusal), asked by BOTH doors",
+  const once = (door: string) => (rg.match(/function authorizeMemberRankChange\(/g) ?? []).length === 1 && (door.match(/authorizeMemberRankChange\(/g) ?? []).length === 2 && !/function\s+authorizeMemberRankChange|authorityRankOf\(/.test(door)
+  check("FP1-n5 CONTROL: a second copy of the rule in the door file is caught", !once(uu + "\nasync function authorizeMemberRankChange() {}"))
+  check("FP1-n5 ONE RULE (stripped source): the rank comparison is written once (authorizeMemberRankChange), asked by BOTH doors",
     once(uu),
-    { authorityRankOf: (uu.match(/authorityRankOf\(/g) ?? []).length, calls: (uu.match(/memberRankRefusal\(/g) ?? []).length })
+    { authorityRankOf: (uu.match(/authorityRankOf\(/g) ?? []).length, calls: (uu.match(/authorizeMemberRankChange\(/g) ?? []).length })
 }
 
 // ═══ PART: deal — A-P2-11 (who submitted the evidence: the ledger too) and A-P2-12 (ended deals stay with the origin) ═════════

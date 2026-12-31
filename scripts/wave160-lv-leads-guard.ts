@@ -303,7 +303,7 @@ async function main() {
     for (const [name, q, over] of [["another tenant's campaign", `?ad_campaign_id=${U(106)}`, {}], ["a paused agent-paid campaign", tag, { ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused" })] }]] as const) {
       const s = db(over as never)
       await captureContact({ brokerageId: A, source: "website", first_name: "Di", last_name: "Web", email: "di@example.test", tcpa_consent: false, ...fields(q) } as never, { client: s as never })
-      check(`r6: a tag naming ${name} raises an exception naming why`, rows(s, "self_heal_events").some((x) => x.detail?.flow === "paid_payer_unhonoured" && /ad/.test(x.detail?.reason ?? "")), rows(s, "self_heal_events"))
+      check(`r6: a tag naming ${name} raises an exception naming why`, rows(s, "self_heal_events").some((x) => x.detail?.flow === "paid_payer_unhonored" && /ad/.test(x.detail?.reason ?? "")), rows(s, "self_heal_events"))
     }
     for (const [name, over, door] of [
       ["a paused campaign", { ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused" })] }, { kind: "site" }],
@@ -524,7 +524,7 @@ async function main() {
     ] as const) {
       const svc = db({ ...(over as object), ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, camp as never)] })
       const r = await metaLead(svc, 1, "vic")
-      check(`A/W12: ${name} → refused as payer, exception`, r.contact?.agent_id === HOUSE && excs(svc).some((x) => x.detail?.flow === "paid_payer_unhonoured"), { c: r.contact?.agent_id, e: excs(svc) })
+      check(`A/W12: ${name} → refused as payer, exception`, r.contact?.agent_id === HOUSE && excs(svc).some((x) => x.detail?.flow === "paid_payer_unhonored"), { c: r.contact?.agent_id, e: excs(svc) })
       await metaLead(svc, 1, "vid")
       check(`A/W12: …one open exception per campaign (${name})`, excs(svc).length === 1, excs(svc).length)
     }

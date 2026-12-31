@@ -284,7 +284,8 @@ async function main() {
   const ownHead = between(phonePage, ">Your phone connection</h2>", "<details").slice(">Your phone connection</h2>".length)
   const TB = await load("app/dashboard/admin/phone-settings/twilio-byo-card.tsx")
   const ConnectCard = TB.TelephoneConnectCard
-  const view = (extra: any = {}) => ({ owner: "agent", ownerLabel: "Your own account", teamId: null, connected: false, method: null, accountSidLast4: null, revokedAt: null,
+  const view = (extra: any = {}) => ({ owner: "agent", ownerLabel: "Your own account", teamId: null, connected: false, method: null, accountSidLast4: null, revokedAt: null, lines: [], // FIXTURE MOVED (wave 160 LV-COMMS): the view carries each line's registration
+   
     payer: "The brokerage's bill", access: "Only you", fromNumber: null, numbers: [], registration: null, usage: "No calls or texts yet", canManage: true, ...extra })
   const bareHtml = ConnectCard ? render(h(ConnectCard, { views: [view()], connectConfigured: false, notSetUpMessage: "The platform still has to finish connecting Twilio.", outcome: null, bare: true })) : ""
   const bareOpen = ConnectCard ? render(h(ConnectCard, { views: [view({ connected: true, method: "connect", accountSidLast4: "1234" })], connectConfigured: true, notSetUpMessage: null, outcome: null, bare: true })) : ""
