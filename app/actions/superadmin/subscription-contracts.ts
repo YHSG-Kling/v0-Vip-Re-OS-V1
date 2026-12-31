@@ -44,7 +44,7 @@ import {
   type SignedUploadRefusal,
 } from "@/lib/storage/signed-upload-url"
 import {
-  reviseSubscriptionTemplate, approveSubscriptionTemplate, activateSubscriptionTemplate, templateActivationRefusal,
+  reviseSubscriptionTemplate, approveSubscriptionTemplate, approveConsentWording, activateSubscriptionTemplate, templateActivationRefusal,
   agreementBytesHash, agreementContentHash, isDraftMarked, AGREEMENT_APPROVAL_STATUSES, type AgreementApprovalStatus,
 } from "@/lib/legal/subscription-agreement"
 
@@ -199,6 +199,19 @@ export async function approveSubscriptionContractTemplateAction(input: {
   const r = await approveSubscriptionTemplate(svc, { templateId, actorUserId: gate.userId, note: input.note })
   if (!r.ok) return r
   await audit(gate.userId, "subscription_contract_template.approved", templateId, { note: (input.note ?? "").trim().slice(0, 500) })
+  revalidatePath("/dashboard/superadmin/contracts")
+  return { ok: true }
+}
+
+// ─── Record the owner's / counsel's approval of a consent wording (superadmin only) ───
+
+export async function approveConsentWordingAction(input: { key: string; seenSha256: string; note: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
+  const gate = await requireSuperadmin()
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const r = await approveConsentWording(createServiceClient(), { key: (input.key ?? "").trim(), seenSha256: input.seenSha256, actorUserId: gate.userId, note: input.note })
+  if (!r.ok) return r
+  await audit(gate.userId, "consent_wording.approved", r.id, { key: input.key, sha256: input.seenSha256, note: (input.note ?? "").trim().slice(0, 500) })
   revalidatePath("/dashboard/superadmin/contracts")
   return { ok: true }
 }

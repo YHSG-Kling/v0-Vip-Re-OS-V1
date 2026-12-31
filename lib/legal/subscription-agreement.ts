@@ -39,7 +39,7 @@
 import { createHash } from "node:crypto"
 import { resolveTenantAdmin, resolveBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 import { resolveViewerHierarchy } from "@/lib/kernel/resolve-user-office"
-import { PLATFORM_CONTROLLER_NAME, controllerStatementKey } from "@/lib/kernel/compliance/consent-component"
+import { PLATFORM_CONTROLLER_NAME, controllerStatementKey, CONSENT_WORDING_STORE, consentWordingEntry, consentWordingApprovalText } from "@/lib/kernel/compliance/consent-component"
 
 type Client = any // eslint-disable-line @typescript-eslint/no-explicit-any -- the authed or service supabase client the caller holds
 
@@ -415,6 +415,45 @@ export async function approveSubscriptionTemplate(svc: Client, input: { template
   return { ok: true }
 }
 
+/** A store wording that waits for a recorded approval, with the exact text an approval hashes (the voicemail words included). */
+export interface ConsentWordingForApproval { key: string; version: string; text: string; sha256: string }
+const consentTextSha = (text: string) => createHash("sha256").update(text).digest("hex") // as the reader hashes it: no normalizing
+export function consentWordingsForApproval(): ConsentWordingForApproval[] {
+  return CONSENT_WORDING_STORE.filter((e) => e.status === "draft_requires_approval").flatMap((e) => {
+    const text = consentWordingApprovalText(e)
+    return text === null ? [] : [{ key: e.key, version: e.version, text, sha256: consentTextSha(text) }]
+  })
+}
+
+/**
+ * Record the owner's / counsel's approval of ONE consent wording version (m1291's row). The text and its hash are built HERE
+ * from the store, never taken from the caller; `seenSha256` is what the approver read, and a text that changed since is
+ * refused. Retires only earlier rows of the SAME wording.
+ */
+export async function approveConsentWording(svc: Client, input: { key: string; seenSha256: string; actorUserId: string; note: string }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  const note = (input.note ?? "").trim()
+  if (!note) return { ok: false, error: "Name the approval: who approved this text (owner, counsel) and the date or reference" }
+  const entry = consentWordingEntry(input.key)
+  const text = entry ? consentWordingApprovalText(entry) : null
+  if (!entry || entry.status !== "draft_requires_approval" || text === null) return { ok: false, error: "That wording does not wait for an approval" }
+  const sha = consentTextSha(text)
+  if (sha !== input.seenSha256) return { ok: false, error: "The wording changed since this page was loaded — reload and read the current text" }
+  const { data: prior, error: priorErr } = await svc.from("platform_contract_templates").select("id, version").eq("contract_type", "consent_wording").eq("name", entry.key)
+  if (priorErr) return { ok: false, error: priorErr.message }
+  const now = new Date().toISOString()
+  const { data, error } = await svc.from("platform_contract_templates").insert({
+    name: entry.key, contract_type: "consent_wording", body_text: text, content_sha256: sha, version_label: entry.version,
+    version: Math.max(0, ...((prior ?? []) as Array<{ version: number }>).map((r) => r.version)) + 1,
+    approval_status: "approved", approved_by: input.actorUserId, approved_at: now, approval_note: note.slice(0, 500), is_active: true, created_by: input.actorUserId,
+  }).select("id").single()
+  if (error || !data) return { ok: false, error: error?.message ?? "The approval was not recorded" }
+  const id = (data as { id: string }).id
+  const { error: retireErr } = await svc.from("platform_contract_templates").update({ is_active: false, updated_at: now })
+    .eq("contract_type", "consent_wording").eq("name", entry.key).eq("is_active", true).neq("id", id).select("id")
+  if (retireErr) return { ok: false, error: `Recorded, but an earlier approval is still marked active: ${retireErr.message}` }
+  return { ok: true, id }
+}
+
 /**
  * Make an APPROVED version the active one (retiring the others) — and tell every brokerage that accepted a superseded
  * version that re-acceptance is needed (one notification to the account that signed, per brokerage). Refuses a draft.
@@ -430,8 +469,9 @@ export async function activateSubscriptionTemplate(svc: Client, input: { templat
   const refusal = templateActivationRefusal(tpl)
   if (refusal) return { ok: false, error: refusal }
   const now = new Date().toISOString()
-  const { data: retiredRows, error: retireErr } = await svc.from("platform_contract_templates").update({ is_active: false, updated_at: now })
-    .eq("contract_type", contractType).eq("is_active", true).neq("id", tpl.id).select("id")
+  let retire = svc.from("platform_contract_templates").update({ is_active: false, updated_at: now }).eq("contract_type", contractType)
+  if (contractType === "consent_wording") retire = retire.eq("name", tpl.name) // each wording is its own document
+  const { data: retiredRows, error: retireErr } = await retire.eq("is_active", true).neq("id", tpl.id).select("id")
   if (retireErr) return { ok: false, error: retireErr.message }
   const { data: up, error: upErr } = await svc.from("platform_contract_templates").update({ is_active: true, updated_at: now }).eq("id", tpl.id).select("id")
   if (upErr) return { ok: false, error: upErr.message }
