@@ -329,7 +329,7 @@ In-product (presence only, no value ever carried into the result): **Superadmin 
 | `NEWSAPI_AI_KEY` | OPTIONAL | server secret | platform | NewsAPI.ai key. | 1 @ lib/content-intel/newsapi-ai.ts:46 | .env.example |
 | `PEXELS_API_KEY` | OPTIONAL | server secret | tenant_optional_key + platform_metered | Pexels stock-media key (free). | 2 @ app/actions/marketing/image-library.ts:90 | .env.example |
 | `SOCRATA_APP_TOKEN` | OPTIONAL | server secret | platform | Socrata open-data app token; optional, calls run anonymously without it. | 1 @ lib/external/socrata-client.ts:51 | .env.example |
-| `TAVILY_API_KEY` | OPTIONAL | server secret | platform_metered | Tavily search key. | 2 @ app/actions/superadmin/platform-brand.ts:115 | .env.example |
+| `TAVILY_API_KEY` | OPTIONAL | server secret | platform_metered | Tavily search key. | 2 @ app/actions/superadmin/platform-brand.ts:123 | .env.example |
 | `ZENROWS_API_KEY` | OPTIONAL | server secret | platform_metered | ZenRows scraping key. | 4 @ app/api/admin/system/providers/test/route.ts:22 | .env.example |
 | `ZYTE_API_KEY` | OPTIONAL | server secret | platform_metered | Zyte API key. | 2 @ lib/external/zyte-client.ts:46 | .env.example |
 
