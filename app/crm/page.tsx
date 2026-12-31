@@ -42,7 +42,7 @@ import { getBuyerFatigueScore } from "@/app/actions/buyer-fatigue"
 import { scoreLeadWithAI, getLeadInsights, bulkScoreLeads } from "@/app/actions/ai-lead-scoring"
 import { createPortalInviteForContact } from "@/app/actions/portal-invites"
 import { sendSMS, logCall } from "@/app/actions/communications"
-import { RecentMessagesCard } from "@/app/crm/components/recent-messages-card"
+import { RecentMessagesCard } from "@/app/crm/components/ai-pilot-control"
 // The reader app/actions/contacts.ts:64-67 ruled had to be built for
 // /api/contacts/analytics — the only computation of by_type / by_persona /
 // by_status / by_timeline / conversion_rate in the product.
@@ -135,8 +135,8 @@ import { classifyContactType, contactTypeLabel, CONTACT_TYPE_LABELS, type Contac
 // actions that log to activities.
 import { ContactPulsePanel } from "./components/os/contact-pulse-panel"
 import { CommunicationHealthPanel } from "./components/os/communication-health-panel"
-import { NextBestActionPanel } from "./components/os/next-best-action-panel"
-import { ValueDeliveredPanel } from "./components/os/value-delivered-panel"
+import { NextBestActionPanel } from "./components/os/contact-pulse-panel"
+import { ValueDeliveredPanel } from "./components/os/contact-pulse-panel"
 import { TimelineContextPanel } from "./components/os/timeline-context-panel"
 import { RelationshipAiChatPanel } from "./components/os/relationship-ai-chat-panel"
 import { SmartNoteComposer } from "./components/os/smart-note-composer"

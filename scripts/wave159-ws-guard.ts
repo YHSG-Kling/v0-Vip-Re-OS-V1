@@ -315,7 +315,7 @@ async function main() {
   const untipped = iconOnly.map((e) => ({ name: nameAt(e, visibleAt(e, "below") ? "below" : "wide"), faults: tipFaults(e) })).filter((x) => x.faults.length > 0)
   check("C1 NEGATIVE (red at base: the icons named themselves to screen readers only — a sighted keyboard user saw no label, the review at 390: \"the header icons are unlabeled\") — every icon-only control in the bar carries its name in data-tip, the words of its accessible name at every width it is drawn, and the tip rule that draws it on keyboard focus and on hover",
     iconOnly.length >= 8 && untipped.length === 0, untipped)
-  const fab = code("app/components/layout/floating-voice-fab.tsx")
+  const fab = code("app/components/layout/header.tsx")
   const fabButton = /<button\b[\s\S]*?<\/button>/.exec(fab)?.[0] ?? ""
   check("C1 NEGATIVE (red at base) — the header's mic, which renders only once its access resolves (so react-dom/server never draws it), carries the same tip: data-tip from its accessible name and the one tip rule (source)",
     /data-tip=\{name\}/.test(fabButton) && /aria-label=\{name\}/.test(fabButton) && /\$\{shellTip\(\)\}/.test(fabButton) && !/\btitle=/.test(fabButton), fabButton.slice(0, 500))

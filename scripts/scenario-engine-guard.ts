@@ -261,7 +261,7 @@ console.log("H — wiring (stripped source)")
   check("H6 every run is ledgered as evidence, settled 'skipped' (not attribution-eligible)", /withActionLedger</.test(act) && /twin\.scenario\.simulate/.test(actS) && /status:\s*"skipped"/.test(actS))
   check("H7 promote creates a PROPOSED mission with the projection as evidence", /createMission\(/.test(act) && /initialState:\s*"PROPOSED"/.test(actS) && /recordMissionEvidence\(/.test(act))
   check("H8 the Command Center renders the panel", /<TwinScenarioPanel\b/.test(code("app/dashboard/admin/command-center/command-center-client.tsx")))
-  const panel = code("app/dashboard/admin/command-center/twin-scenario-panel.tsx")
+  const panel = code("app/dashboard/admin/command-center/command-center-client.tsx")
   check("H9 the panel calls simulate and promote", /simulateTwinScenario\(/.test(panel) && /promoteTwinScenarioToMission\(/.test(panel))
   check("H10 the engine calls the 104B survivor scenario()", /\bscenario\(twin,/.test(code("lib/kernel/twin-scenario.ts")))
   const specimen = `// scenario(twin, {})  — a tombstone naming the survivor\nconst x = 1`

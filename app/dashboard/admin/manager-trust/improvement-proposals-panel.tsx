@@ -10,6 +10,375 @@
 import { revalidatePath } from "next/cache"
 import { decideProposalAction, listProposals, promoteProposalAction, rollbackProposalAction } from "@/app/actions/admin/improvement-proposals"
 import type { ImprovementProposalRow } from "@/lib/kernel/improvement-proposals"
+import { getWorkforceThresholdsEditor } from "@/app/actions/admin/improvement-proposals"
+import { WorkforceThresholdsForm } from "./workforce-thresholds-form"
+import { getSelfOptimizationAutonomy, setSelfOptimizationAutonomyFormAction } from "@/app/actions/admin/improvement-proposals"
+import { activateLibraryStrategyFormAction, listStrategyLibraryAction } from "@/app/actions/admin/strategy-library"
+import { AUTHORITY_LEVEL_LABELS } from "@/lib/ai-isa/persona-tool-policy"
+import { MANAGERS } from "@/lib/kernel/manager-registry"
+import { getAutonomyEnvelopeEditor } from "@/app/actions/admin/improvement-proposals"
+import { AutonomyEnvelopesForm } from "./autonomy-envelopes-form"
+import Link from "next/link"
+import { getTenantOperatingConstitution, policyHistory } from "@/app/actions/admin/tenant-policy"
+import { getDirectMailExplorationPolicy, getTenantExperimentPolicy, setDirectMailExplorationFrozen, setExperimentKillSwitch } from "@/app/actions/flight-recorder"
+import { RevertPolicyButton } from "./revert-policy-button"
+
+// TOMBSTONE: app/dashboard/admin/manager-trust/tenant-constitution-panel.tsx merged here (its one importer); this file is the survivor.
+/**
+ * The TENANT OPERATING CONSTITUTION, read-only, on the existing manager-trust governance page
+ * (wave 101, lane 101A; m696). Server component: the derived read is
+ * app/actions/admin/tenant-policy.ts getTenantOperatingConstitution (tenant admin, session tenant).
+ * Each key links to its History (?policy=<key>), shown inline with a Revert per version — a
+ * revert writes a NEW version through the key's own survivor writer. No value is edited here.
+ */
+
+/**
+ * The two per-tenant KILL SWITCHES, toggled HERE beside their constitution rows (wave 102C, owner
+ * answer 4): `experiments` (lib/kernel/experiments.ts) and `direct_mail_exploration` (the direct-mail
+ * Thompson bandit, lib/direct-mail/variant-bandit.ts). Each write goes through its ONE server action
+ * in app/actions/flight-recorder.ts → mergeBrokerageSettings → appendTenantPolicyVersion, so the row
+ * it sits beside shows the new version and actor after the revalidate.
+ */
+async function KillSwitchToggle({ policyKey }: { policyKey: string }) {
+  if (policyKey === "experiments") {
+    const p = await getTenantExperimentPolicy()
+    if (!p.ok) return <span className="text-xs text-red-700">{p.error}</span>
+    if (!p.readable) return <span className="text-xs text-amber-700">policy unreadable — every experiment assigns control</span>
+    return (
+      <form action={async () => { "use server"; await setExperimentKillSwitch({ on: !p.killSwitch }); revalidatePath("/dashboard/admin/manager-trust") }}>
+        <button type="submit" className="rounded border px-2 py-1 text-xs">{p.killSwitch ? "Resume experiments" : "Stop all experiments"}</button>
+      </form>
+    )
+  }
+  if (policyKey === "direct_mail_exploration") {
+    const p = await getDirectMailExplorationPolicy()
+    if (!p.ok) return <span className="text-xs text-red-700">{p.error}</span>
+    if (!p.readable) return <span className="text-xs text-amber-700">policy unreadable — the bandit exploits only (fail closed)</span>
+    return (
+      <form action={async () => { "use server"; await setDirectMailExplorationFrozen({ frozen: !p.frozen }); revalidatePath("/dashboard/admin/manager-trust") }}>
+        <button type="submit" className="rounded border px-2 py-1 text-xs">{p.frozen ? "Resume direct-mail exploration" : "Freeze direct-mail exploration"}</button>
+      </form>
+    )
+  }
+  return null
+}
+
+function TenantConstitutionPanelpreview(v: unknown): string {
+  if (v === null || v === undefined) return "—"
+  const s = typeof v === "string" ? v : JSON.stringify(v)
+  return s.length > 120 ? `${s.slice(0, 117)}…` : s
+}
+
+export async function TenantConstitutionPanel({ historyKey }: { historyKey: string | null }) {
+  const res = await getTenantOperatingConstitution()
+  if (!res.ok) {
+    return (
+      <section id="tenant-constitution" className="mx-6 mb-8 rounded-lg border border-red-200 p-4 text-sm text-red-700">
+        Operating constitution could not be loaded: {res.error}
+      </section>
+    )
+  }
+  const history = historyKey ? await policyHistory(historyKey) : null
+  return (
+    <section id="tenant-constitution" className="mx-6 mb-8 rounded-lg border p-4">
+      <h2 className="text-lg font-semibold">Operating constitution</h2>
+      <p className="mb-3 text-sm text-muted-foreground">
+        Every operating policy this brokerage runs on, where it lives, and who last changed it. Read-only here —
+        each policy is changed on its own settings screen; every change is kept as a version. The two kill
+        switches (experiments, direct-mail exploration) toggle in place.
+        {/* Wave 147 (lane 147H): m696 is APPLIED LIVE (tenant_policy_versions is live) — this is the fallback for a database
+            missing it, said as such (it read "not available yet (pending migration m696)"). */}
+        {!res.versionsAvailable && " Version history (tenant_policy_versions) is missing from this database — values shown are live; platform staff apply migration m696 to restore history."}
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+              <th className="py-2 pr-3">Policy</th>
+              <th className="py-2 pr-3">Current value</th>
+              <th className="py-2 pr-3">Version</th>
+              <th className="py-2 pr-3">Last changed</th>
+              <th className="py-2" />
+            </tr>
+          </thead>
+          <tbody>
+            {res.entries.map((e) => (
+              <tr key={e.policyKey} className="border-b align-top">
+                <td className="py-2 pr-3">
+                  <div className="font-medium">{e.label}</div>
+                  <div className="font-mono text-xs text-muted-foreground">{e.policyKey}</div>
+                </td>
+                <td className="py-2 pr-3 font-mono text-xs break-all">
+                  {e.isDefault ? <span className="text-muted-foreground">default — {e.defaultNote}</span> : TenantConstitutionPanelpreview(e.value)}
+                </td>
+                <td className="py-2 pr-3">{e.version === 0 ? <span className="text-muted-foreground">never changed</span> : `v${e.version}`}</td>
+                <td className="py-2 pr-3 text-xs">
+                  {e.changedAt ? `${new Date(e.changedAt).toLocaleString()} · ${e.changedByName ?? e.actorType ?? "—"}` : "—"}
+                </td>
+                <td className="py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link className="text-xs underline" href={`?policy=${encodeURIComponent(e.policyKey)}#tenant-constitution`}>History</Link>
+                    <KillSwitchToggle policyKey={e.policyKey} />
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {historyKey && history && (
+        <div className="mt-4 rounded border p-3">
+          <h3 className="mb-2 font-medium">History — <span className="font-mono text-sm">{historyKey}</span></h3>
+          {!history.ok ? (
+            <p className="text-sm text-red-700">{history.error}</p>
+          ) : history.rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {history.available ? "No versions yet — this policy has not been changed since history began." : "History (tenant_policy_versions) is missing from this database — platform staff apply migration m696 to restore it."}
+            </p>
+          ) : (
+            <ul className="space-y-2 text-sm">
+              {history.rows.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 border-b pb-2">
+                  <div>
+                    <div><strong>v{r.version}</strong> · {new Date(r.created_at).toLocaleString()} · {r.actor_type}{r.reason ? ` · ${r.reason}` : ""}</div>
+                    <div className="font-mono text-xs break-all">value: {TenantConstitutionPanelpreview(r.value)}</div>
+                    <div className="font-mono text-xs break-all text-muted-foreground">previous: {TenantConstitutionPanelpreview(r.previous)}</div>
+                  </div>
+                  {r.version !== history.rows[0].version && <RevertPolicyButton policyKey={historyKey} version={r.version} />}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/admin/manager-trust/autonomy-envelopes-editor.tsx merged here (its one importer); this file is the survivor.
+/**
+ * AUTONOMY ENVELOPES — the tenant-admin envelope screen (wave 137; owner "approve all": "an envelope admin
+ * screen is approved"). Server component on the Manager Trust governance page. The read is
+ * app/actions/admin/improvement-proposals.ts getAutonomyEnvelopeEditor (tenant-admin roster, session tenant):
+ * the `autonomy_budgets` policy key's current values vs the all-zero default, plus this period's caps and
+ * consumption from autonomy_budget_consumptions (the Finance report's own read). The form submits
+ * submitAutonomyEnvelopesAction — a `policy` proposal on the ONE versioned path; money envelopes need a
+ * commerce-admin seat (TENANT_COMMERCE_ADMIN_USER_TYPES). Nothing here writes the setting directly.
+ */
+
+export async function AutonomyEnvelopesEditor() {
+  const res = await getAutonomyEnvelopeEditor()
+  if (!res.ok) {
+    return (
+      <section id="autonomy-envelopes" className="mx-6 mb-8 rounded-lg border border-red-200 p-4 text-sm text-red-700">
+        Autonomy envelopes could not be loaded: {res.error}
+      </section>
+    )
+  }
+  const d = res.data
+  return (
+    <section id="autonomy-envelopes" className="mx-6 mb-8 rounded-lg border p-4">
+      <h2 className="text-lg font-semibold">Autonomy envelopes</h2>
+      <p className="mb-3 text-sm text-muted-foreground">
+        How much each manager may spend without asking — per month, per decision or per campaign. Zero means
+        recommendation only: every spend waits for a person.
+        {d.source === "policy" ? ` Brokerage policy v${d.version}${d.changedAt ? ` (changed ${new Date(d.changedAt).toLocaleString()})` : ""}.` : " Running on the default (all zero)."}
+        {!d.mayEditMoney && " Your seat can change the render cap and the Finance alarms; money envelopes need a broker, owner, admin or team lead."}
+      </p>
+      {d.openProposal && (
+        <p className="mb-3 rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+          An open proposal ({d.openProposal.status}, {new Date(d.openProposal.createdAt).toLocaleString()}) is waiting in Improvement proposals below.
+        </p>
+      )}
+      <div className="mb-4 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+              <th className="py-2 pr-3">Envelope ({d.period})</th>
+              <th className="py-2 pr-3">Manager</th>
+              <th className="py-2 pr-3">Used</th>
+              <th className="py-2 pr-3">Today</th>
+              <th className="py-2">Refused today</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.lines.map((l) => (
+              <tr key={l.envelope} className="border-b">
+                <td className="py-2 pr-3 font-mono text-xs">{l.envelope}</td>
+                <td className="py-2 pr-3 text-xs">{l.manager}</td>
+                <td className="py-2 pr-3 text-xs">
+                  {l.unit === "usd" ? `$${l.consumedPeriod.toLocaleString()}` : `${l.consumedPeriod} ${l.unit}`}
+                  {l.cap !== null ? ` of ${l.unit === "usd" ? `$${l.cap.toLocaleString()}` : l.cap}` : ""}
+                  {l.utilisation !== null ? ` (${Math.round(l.utilisation * 100)}%)` : ""}
+                </td>
+                <td className="py-2 pr-3 text-xs">{l.consumedToday}</td>
+                <td className="py-2 text-xs">{l.refusalsToday}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {d.anomalies.length > 0 && (
+        <ul className="mb-3 list-disc pl-5 text-xs text-amber-800">{d.anomalies.map((a) => <li key={a}>{a}</li>)}</ul>
+      )}
+      <AutonomyEnvelopesForm fields={d.fields} mayEditMoney={d.mayEditMoney} />
+      <p className="mt-2 text-xs text-muted-foreground">Blind spots: {d.blindSpots.join("; ")}.</p>
+    </section>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/admin/manager-trust/strategy-library-panel.tsx merged here (its one importer); this file is the survivor.
+/**
+ * STRATEGY LIBRARY — the platform library card on the Manager Trust governance page (wave 107, lane 107E; m725).
+ * Server component: the read is app/actions/admin/strategy-library.ts listStrategyLibraryAction (tenant admin,
+ * session tenant). Each card shows the versioned platform strategy (audience, market suitability, average cost,
+ * the conversion benchmark from 107F's seam — "unlearned" when none is registered, never a fake number — and the
+ * recommended authority), the managers + capabilities it composes, its named gaps, and this brokerage's
+ * activation with the RECORDED local adaptation. "Activate" adopts the version; the platform version never changes.
+ */
+
+export async function StrategyLibraryPanel() {
+  const res = await listStrategyLibraryAction()
+  if (!res.ok) {
+    return <section id="strategy-library" className="mx-6 mb-8 rounded-lg border border-red-200 p-4 text-sm text-red-700">Strategy library unavailable: {res.error}</section>
+  }
+  return (
+    <section id="strategy-library" className="mx-6 mb-8 rounded-lg border p-4">
+      <h2 className="text-lg font-semibold">Strategy library{"edition" in res ? ` · edition ${res.edition}` : ""}</h2>
+      <p className="mb-3 text-sm text-muted-foreground">
+        Reusable plans your managers select instead of inventing one. Benchmarks: {res.learning === "learned" ? "learned (network, privacy-safe)" : `${res.learning}${res.learningReason ? ` — ${res.learningReason}` : ""}`}.
+        {res.readRefused ? ` Activations unreadable: ${res.readRefused}.` : ""}
+      </p>
+      <div className="grid gap-3 md:grid-cols-2">
+        {res.entries.map((e) => (
+          <article key={`${e.key}@${e.version}`} className="rounded border p-3 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-medium">{e.label}</h3>
+              {e.activation ? <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">Active v{e.activation.version}</span> : null}
+            </div>
+            <p className="text-muted-foreground">{e.objective}</p>
+            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+              <dt>Audience</dt><dd>{e.audience}</dd>
+              <dt>Domains</dt><dd>{e.domains.length ? e.domains.map((d) => d.replace(/_/g, " ")).join(", ") : "untagged"}</dd>
+              <dt>Markets</dt><dd>{e.marketSuitability.join(", ")}</dd>
+              <dt>Average cost</dt><dd>${e.averageCostUsd}</dd>
+              <dt>Benchmark</dt><dd>{e.benchmark && e.benchmark.conversionRate !== null ? `${(e.benchmark.conversionRate * 100).toFixed(1)}% (n=${e.benchmark.sample})` : "no benchmark yet"}</dd>
+              <dt>Authority</dt><dd>{AUTHORITY_LEVEL_LABELS[e.recommendedAuthority]}{e.approval === "always" ? " · always approved by a human" : ""}</dd>
+              <dt>Managers</dt><dd>{e.managers.map((m) => MANAGERS[m].label).join(" → ")}</dd>
+            </dl>
+            {e.gaps.length ? <p className="mt-2 text-xs text-amber-700">Gaps: {e.gaps.map((g) => `${MANAGERS[g.manager].label} — ${g.gap}`).join("; ")}</p> : null}
+            {e.activation && e.activation.changes.length ? (
+              <ul className="mt-2 list-disc pl-4 text-xs">
+                {e.activation.changes.map((c, i) => <li key={i}>{c.field}: {String(c.from)} → {String(c.to)} ({c.source}: {c.reason})</li>)}
+              </ul>
+            ) : null}
+            {e.latest && e.activation?.version !== e.version ? (
+              <form action={activateLibraryStrategyFormAction} className="mt-2">
+                <input type="hidden" name="key" value={e.key} />
+                <input type="hidden" name="version" value={e.version} />
+                <button type="submit" className="rounded border px-2 py-1 text-xs">{e.activation ? `Move to v${e.version}` : "Activate"}</button>
+              </form>
+            ) : null}
+          </article>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/admin/manager-trust/self-optimization-panel.tsx merged here (its one importer); this file is the survivor.
+/**
+ * SELF-OPTIMIZING MANAGER TEAMS (wave 108G) — the Manager Trust page's control over which optimization classes the
+ * weekly team cycle may promote WITHOUT a human. Server component: the read is
+ * app/actions/admin/improvement-proposals.ts getSelfOptimizationAutonomy (tenant admin, session tenant); the form
+ * submits setSelfOptimizationAutonomyFormAction — a human `policy` proposal on the ONE policy path. Authority
+ * policies, financial rules and compliance boundaries are never optimizable and are not listed here.
+ */
+
+export async function SelfOptimizationPanel() {
+  const res = await getSelfOptimizationAutonomy()
+  if (!res.ok) {
+    return (
+      <section id="self-optimization" className="mx-6 mb-8 rounded-lg border border-red-200 p-4 text-sm text-red-700">
+        Self-optimization settings could not be loaded: {res.error}
+      </section>
+    )
+  }
+  const d = res.data
+  return (
+    <section id="self-optimization" className="mx-6 mb-8 rounded-lg border p-4">
+      <h2 className="text-lg font-semibold">Self-optimizing manager teams</h2>
+      <p className="mb-3 text-sm text-muted-foreground">
+        Each week the managers pool their evidence and co-propose bounded improvements. A checked class may be promoted
+        automatically when its evaluation passes and its owner manager&apos;s autonomy and authority allow; an unchecked
+        class always waits for you in Improvement proposals below. Authority, financial and compliance settings are never
+        optimized. {d.openTeamProposals > 0 ? `${d.openTeamProposals} team proposal(s) are open.` : "No team proposal is open."}
+      </p>
+      <form action={setSelfOptimizationAutonomyFormAction} className="space-y-2">
+        {d.classes.length === 0 && <p className="text-sm text-muted-foreground">No optimization class is defined yet.</p>}
+        {d.classes.map((c) => (
+          <label key={c.key} className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="autonomous_classes" value={c.key} defaultChecked={c.autonomous} className="mt-1" />
+            <span>
+              <span className="font-medium">{c.label}</span>
+              <span className="block text-xs text-muted-foreground">
+                Owner {c.owner} with {c.coProposers.join(", ")} · evaluated by {c.evaluator}
+              </span>
+            </span>
+          </label>
+        ))}
+        <button type="submit" className="mt-2 rounded border px-3 py-1 text-sm">Save autonomous classes</button>
+      </form>
+    </section>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/admin/manager-trust/workforce-thresholds-editor.tsx merged here (its one importer); this file is the survivor.
+/**
+ * WORKFORCE THRESHOLDS — the DEDICATED editor (wave 107G; owner: "create dedicated editor") on the
+ * Manager Trust governance page, beside the operating constitution that lists the key. Server
+ * component: the read is app/actions/admin/improvement-proposals.ts getWorkforceThresholdsEditor
+ * (tenant admin, session tenant); the form submits submitWorkforceThresholdsAction — a `policy`
+ * proposal on the ONE policy path (improvement_proposals → promoteProposal → mergeBrokerageSettings →
+ * appendTenantPolicyVersion). Nothing on this surface writes the setting directly.
+ */
+
+export async function WorkforceThresholdsEditor() {
+  const res = await getWorkforceThresholdsEditor()
+  if (!res.ok) {
+    return (
+      <section id="workforce-thresholds" className="mx-6 mb-8 rounded-lg border border-red-200 p-4 text-sm text-red-700">
+        Workforce thresholds could not be loaded: {res.error}
+      </section>
+    )
+  }
+  const d = res.data
+  return (
+    <section id="workforce-thresholds" className="mx-6 mb-8 rounded-lg border p-4">
+      <h2 className="text-lg font-semibold">Workforce thresholds</h2>
+      <p className="mb-3 text-sm text-muted-foreground">
+        What makes an agent a strong listing / buyer / investor agent, bilingual, a luxury specialist, overwhelmed,
+        underutilized or in development — and when a territory&apos;s rising seller demand becomes a recruiting need.
+        {d.source === "policy" ? ` Brokerage policy v${d.version}${d.changedAt ? ` (changed ${new Date(d.changedAt).toLocaleString()})` : ""}.` : " Running on the platform defaults."}
+        {" "}A change is a policy proposal: propose it for review, or apply it now (approved and promoted in one step, versioned and ledgered).
+        {/* Wave 147 (lane 147H): a fallback for a database missing the APPLIED m709 store — said as such (was "not available yet"). */}
+        {!d.proposalsAvailable && " The proposal store (improvement_proposals) is missing from this database, so nothing can be proposed — platform staff apply migration m709 to restore it."}
+      </p>
+      {d.openProposal && (
+        <p className="mb-3 rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+          An open proposal ({d.openProposal.status}, {new Date(d.openProposal.createdAt).toLocaleString()}) is waiting in Improvement proposals below:
+          <span className="ml-1 font-mono break-all">{JSON.stringify(d.openProposal.value)}</span>
+        </p>
+      )}
+      <WorkforceThresholdsForm current={d.current} defaults={d.defaults} fields={d.fields} bands={d.bands} />
+    </section>
+  )
+}
+
 
 function preview(v: unknown, max = 160): string {
   if (v === null || v === undefined) return "—"

@@ -11,12 +11,12 @@ import { AUTHORITY_LEVEL_LABELS } from "@/lib/ai-isa/persona-tool-policy"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { MAINTENANCE_DOMAINS, MANAGERS, resolveMaintenanceManager, type ManagerKey } from "@/lib/kernel/manager-registry"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
-import { TenantConstitutionPanel } from "./tenant-constitution-panel"
+import { TenantConstitutionPanel } from "./improvement-proposals-panel"
 import { ImprovementProposalsPanel } from "./improvement-proposals-panel"
-import { WorkforceThresholdsEditor } from "./workforce-thresholds-editor"
-import { AutonomyEnvelopesEditor } from "./autonomy-envelopes-editor"
-import { StrategyLibraryPanel } from "./strategy-library-panel"
-import { SelfOptimizationPanel } from "./self-optimization-panel"
+import { WorkforceThresholdsEditor } from "./improvement-proposals-panel"
+import { AutonomyEnvelopesEditor } from "./improvement-proposals-panel"
+import { StrategyLibraryPanel } from "./improvement-proposals-panel"
+import { SelfOptimizationPanel } from "./improvement-proposals-panel"
 
 /**
  * OWNED PROOFS — every maintenance/burn domain in the registry, grouped by the manager

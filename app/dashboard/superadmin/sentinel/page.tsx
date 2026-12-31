@@ -3,9 +3,9 @@ import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { OsSentinelBoard } from "./os-sentinel-board"
 import { SentinelActionQueue } from "./sentinel-action-queue"
-import { SaasOperationsBoard } from "./saas-operations-board"
+import { SaasOperationsBoard } from "./financial-halts-board"
 import { FinancialHaltsBoard } from "./financial-halts-board"
-import { HealingConsole } from "./healing-console"
+import { HealingConsole } from "./financial-halts-board"
 
 export const dynamic = "force-dynamic"
 

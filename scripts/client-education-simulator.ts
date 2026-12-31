@@ -38,7 +38,7 @@ function pureLayer() {
 
 function sourceLayer() {
   console.log("\n[wiring — customer-audienced learning_modules, cron, owned]")
-  const authoring = src("lib/education/client-education-authoring.ts")
+  const authoring = src("lib/education/client-education-curriculum.ts")
   check("persists to learning_modules, audience 'customer', pending_review", /from\("learning_modules"\)\.insert\(/.test(authoring) && /audience_roles: \["customer"\]/.test(authoring) && /status: "pending_review"/.test(authoring))
   check("stage modules carry stage_tags/milestone; persona modules carry audience_personas", /stage_tags: !isPersona[\s\S]*?audience_personas: isPersona/.test(authoring) || (/stage_tags:/.test(authoring) && /audience_personas:/.test(authoring)))
   check("client voice: FOR the client, no fabricated legal/financial advice", /client[\s\S]*?defer|no jargon|reassuring|general guidance/i.test(authoring))
@@ -73,7 +73,7 @@ async function liveLayer() {
       ],
       quiz: [{ question: "What's due first?", options: ["Closing", "Earnest money", "Nothing"], correctIndex: 1 }],
     }
-    const { persistClientModule } = await import("../lib/education/client-education-authoring")
+    const { persistClientModule } = await import("../lib/education/client-education-curriculum")
     const ok = await persistClientModule(svc as any, brokerageId, tag, topic, curriculum)
     check("live: persisted a client module to learning_modules", ok === true)
 

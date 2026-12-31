@@ -207,7 +207,7 @@ async function main() {
   // 52px). A launcher that no longer docks is measured only if it docks again. The clearance must clear the TALLEST of them.
   const assistant = code("app/components/shared/internal-ai-assistant.tsx")
   const setupPill = code("app/components/features/onboarding/AISetupAssistant.tsx")
-  const fab = code("app/components/layout/floating-voice-fab.tsx")
+  const fab = code("app/components/layout/header.tsx")
   const dockedRem: Record<string, number> = {
     assistant: (() => { const m = /bottom:\s*"var\(--launcher-base, 24px\)"[\s\S]{0,200}?height:\s*"(\d+)px"/.exec(assistant); return m ? Number(m[1]) / 16 : NaN })(),
     ...(/launcher-slot-[23]\b/.test(setupPill) ? { setupPill: (() => { const m = /launcher-slot-[23][^"]*\bpy-(\d+)\b[\s\S]{0,200}?\bh-(\d+)\b/.exec(setupPill); return m ? (2 * Number(m[1]) + Number(m[2])) / 4 : NaN })() } : {}),

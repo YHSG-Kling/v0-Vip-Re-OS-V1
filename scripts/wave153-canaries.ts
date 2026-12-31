@@ -109,13 +109,13 @@ canary({
 canary({
   id: "K2", group: "kernel", title: "A tenant action cannot touch another tenant — the issuer-correction door and the QR authority both refuse across tenants", directive: "tenant action cannot mutate another tenant",
   lanes: ["153D", "153E"], shapes: ["solo", "brokerage"],
-  survivors: ["lib/documents/document-versions.ts decideIssuerCorrection", "lib/marketing/qr-governance.ts resolveQrAuthority"],
+  survivors: ["lib/documents/vendor-document-correction.ts decideIssuerCorrection", "lib/marketing/qr-governance.ts resolveQrAuthority"],
   proofs: ["test:closing-readiness", "test:qr-registry §16"], reuses: [{ from: "wave152", ref: "16", covers: "Privacy/RLS — cross-tenant reads" }],
   adverse: "a lender of tenant A filing a correction on tenant B's deal → cross_tenant; a seat of tenant B asking for tenant A's QR authority → not_permitted",
   positiveControl: "the same lender on its own tenant's deal is admitted; the same seat in its own tenant is admitted",
   blindSpot: "RLS is not modelled — the refusals here are the application doors' own; the live policies are the owner's §O.1 read-back",
   run: async () => {
-    const { decideIssuerCorrection } = await import("../lib/documents/document-versions")
+    const { decideIssuerCorrection } = await import("../lib/documents/vendor-document-correction")
     const lender = { kind: "lender" as const, vendorId: "v-lender", category: "lender" }
     const doc = (brokerageId: string) => ({ brokerageId, transactionId: "t-1", classification: "closing_disclosure", recordedIssuer: null, superseded: false })
     const own = decideIssuerCorrection({ actor: { via: "issuer", issuer: lender, brokerageId: BRK, assigned: true }, original: doc(BRK), transaction: { id: "t-1", brokerageId: BRK, closed: false, financed: true } })
@@ -661,13 +661,13 @@ canary({
 canary({
   id: "B7", group: "existing_business", title: "Lender / title / any vendor corrects its OWN document (B13: lender and title are vendor categories); never a party's instrument or another issuer's", directive: "vendor corrected documents; vendor updates its own document, other issuers/documents remain immutable",
   lanes: ["153D", "153Q", "153C"], shapes: ["brokerage", "multi_location", "team", "solo"],
-  survivors: ["lib/documents/document-versions.ts decideIssuerCorrection", "lib/compliance/required-documents.ts isSupersededDocument", "lib/transactions/role-guard.ts canViewFinancials (vendor seat)"],
+  survivors: ["lib/documents/vendor-document-correction.ts decideIssuerCorrection", "lib/compliance/required-documents.ts isSupersededDocument", "lib/transactions/role-guard.ts canViewFinancials (vendor seat)"],
   proofs: ["test:closing-readiness", "test:deal-automation", "test:vendor-categories", "test:lender-in-transaction"], reuses: [],
   adverse: "title correcting the lender's CD → refused; a vendor correcting the signed contract → party_document; correcting a superseded version → refused; staff filing off-platform without proof → proof_required; a vendor seat cannot view financials",
   positiveControl: "the lender corrects its own CD before close (new version); title corrects its own settlement statement; after close it is a post-close adjustment",
   blindSpot: "the two-rail write, the closing re-check trigger and the notifications run in test:closing-readiness on memSupabase",
   run: async () => {
-    const { decideIssuerCorrection } = await import("../lib/documents/document-versions")
+    const { decideIssuerCorrection } = await import("../lib/documents/vendor-document-correction")
     const { isSupersededDocument } = await import("../lib/compliance/required-documents")
     const { canViewFinancials } = await import("../lib/transactions/role-guard")
     const lender = { kind: "lender" as const, vendorId: "v-l", category: "lender" }, title = { kind: "title" as const, vendorId: "v-t", category: "title" }

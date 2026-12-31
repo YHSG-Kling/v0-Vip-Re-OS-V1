@@ -43,7 +43,7 @@ function pureLayer() {
 
 function sourceLayer() {
   console.log("\n[wiring — authors set channels by material format, not hardcoded article]")
-  for (const f of ["lib/education/curriculum-author.ts", "lib/education/onboarding-authoring.ts", "lib/education/client-education-authoring.ts"]) {
+  for (const f of ["lib/education/curriculum-author.ts", "lib/education/onboarding-authoring.ts", "lib/education/client-education-curriculum.ts"]) {
     const s = src(f)
     check(`${f.split("/").pop()} sets channels from the material format`, /channels: channelsForFormat\(resolveMaterialFormat\(/.test(s) && !/channels: \["article"\]/.test(s))
   }

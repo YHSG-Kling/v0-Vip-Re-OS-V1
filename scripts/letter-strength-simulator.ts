@@ -85,7 +85,7 @@ function educationLayer() {
 
   // KERNEL wiring — persistence writes the stage window; the composer matches buyer_stage from
   // the kernel's education context, so the KERNEL (not a hardcoded card) surfaces the lesson.
-  const authoring = src("lib/education/client-education-authoring.ts")
+  const authoring = src("lib/education/client-education-curriculum.ts")
   check("client authoring persists topic.stages as stage_tags (journey-window match)",
     /stage_tags: !isPersona \? \(topic\.stages \?\? \(topic\.milestone \? \[topic\.milestone\] : \[\]\)\) : \[\]/.test(authoring))
   const composer = src("lib/learning-router/composer.ts")
