@@ -1,0 +1,277 @@
+{
+ "evidence": "SANDBOX (ElevenLabs TEST account, owner: test only)",
+ "voice": "Lola - American Documentary Narrator (MQCqYs9QBU817XwwHCTz, from creative_list_voices 2026-12-31)",
+ "model": "eleven_v4",
+ "input": "market-tts.txt",
+ "generation_id": "3PitI3huq2uDiV4FPRVb",
+ "provider_duration_secs": 19.92,
+ "file": "market.mp3",
+ "note": "[short pause] tags removed from the word list; times are the provider's alignment",
+ "words": [
+  {
+   "text": "Here",
+   "start": 0.0,
+   "end": 0.24
+  },
+  {
+   "text": "is",
+   "start": 0.32,
+   "end": 0.4
+  },
+  {
+   "text": "the",
+   "start": 0.44,
+   "end": 0.48
+  },
+  {
+   "text": "latest",
+   "start": 0.56,
+   "end": 0.88
+  },
+  {
+   "text": "market",
+   "start": 0.96,
+   "end": 1.28
+  },
+  {
+   "text": "read",
+   "start": 1.36,
+   "end": 1.52
+  },
+  {
+   "text": "for",
+   "start": 1.6,
+   "end": 1.68
+  },
+  {
+   "text": "Sampleton.",
+   "start": 1.76,
+   "end": 2.427
+  },
+  {
+   "text": "The",
+   "start": 3.52,
+   "end": 3.6
+  },
+  {
+   "text": "median",
+   "start": 3.68,
+   "end": 4.0
+  },
+  {
+   "text": "sale",
+   "start": 4.08,
+   "end": 4.32
+  },
+  {
+   "text": "price",
+   "start": 4.4,
+   "end": 4.72
+  },
+  {
+   "text": "was",
+   "start": 4.8,
+   "end": 4.96
+  },
+  {
+   "text": "five",
+   "start": 5.12,
+   "end": 5.28
+  },
+  {
+   "text": "hundred",
+   "start": 5.36,
+   "end": 5.52
+  },
+  {
+   "text": "twelve",
+   "start": 5.68,
+   "end": 5.92
+  },
+  {
+   "text": "thousand",
+   "start": 6.16,
+   "end": 6.48
+  },
+  {
+   "text": "dollars.",
+   "start": 6.56,
+   "end": 7.2
+  },
+  {
+   "text": "That",
+   "start": 7.76,
+   "end": 7.84
+  },
+  {
+   "text": "is",
+   "start": 7.92,
+   "end": 8.0
+  },
+  {
+   "text": "up",
+   "start": 8.08,
+   "end": 8.32
+  },
+  {
+   "text": "four",
+   "start": 8.4,
+   "end": 8.48
+  },
+  {
+   "text": "point",
+   "start": 8.64,
+   "end": 8.96
+  },
+  {
+   "text": "two",
+   "start": 9.0,
+   "end": 9.04
+  },
+  {
+   "text": "percent",
+   "start": 9.2,
+   "end": 9.6
+  },
+  {
+   "text": "from",
+   "start": 9.68,
+   "end": 9.76
+  },
+  {
+   "text": "a",
+   "start": 9.84,
+   "end": 9.92
+  },
+  {
+   "text": "year",
+   "start": 10.0,
+   "end": 10.16
+  },
+  {
+   "text": "earlier.",
+   "start": 10.24,
+   "end": 10.8
+  },
+  {
+   "text": "The",
+   "start": 11.32,
+   "end": 11.36
+  },
+  {
+   "text": "average",
+   "start": 11.44,
+   "end": 11.76
+  },
+  {
+   "text": "home",
+   "start": 11.92,
+   "end": 12.08
+  },
+  {
+   "text": "spent",
+   "start": 12.16,
+   "end": 12.48
+  },
+  {
+   "text": "twenty-four",
+   "start": 12.56,
+   "end": 13.12
+  },
+  {
+   "text": "days",
+   "start": 13.28,
+   "end": 13.44
+  },
+  {
+   "text": "on",
+   "start": 13.48,
+   "end": 13.52
+  },
+  {
+   "text": "the",
+   "start": 13.6,
+   "end": 13.68
+  },
+  {
+   "text": "market.",
+   "start": 13.92,
+   "end": 14.187
+  },
+  {
+   "text": "One",
+   "start": 14.88,
+   "end": 14.96
+  },
+  {
+   "text": "hundred",
+   "start": 15.04,
+   "end": 15.28
+  },
+  {
+   "text": "thirty-six",
+   "start": 15.44,
+   "end": 16.0
+  },
+  {
+   "text": "homes",
+   "start": 16.2,
+   "end": 16.4
+  },
+  {
+   "text": "are",
+   "start": 16.48,
+   "end": 16.56
+  },
+  {
+   "text": "listed",
+   "start": 16.76,
+   "end": 16.96
+  },
+  {
+   "text": "right",
+   "start": 17.08,
+   "end": 17.2
+  },
+  {
+   "text": "now.",
+   "start": 17.32,
+   "end": 17.533
+  },
+  {
+   "text": "Find",
+   "start": 18.2,
+   "end": 18.32
+  },
+  {
+   "text": "out",
+   "start": 18.4,
+   "end": 18.56
+  },
+  {
+   "text": "what",
+   "start": 18.64,
+   "end": 18.72
+  },
+  {
+   "text": "your",
+   "start": 18.8,
+   "end": 18.96
+  },
+  {
+   "text": "home",
+   "start": 19.04,
+   "end": 19.2
+  },
+  {
+   "text": "is",
+   "start": 19.28,
+   "end": 19.36
+  },
+  {
+   "text": "worth.",
+   "start": 19.44,
+   "end": 20.0
+  }
+ ]
+}
