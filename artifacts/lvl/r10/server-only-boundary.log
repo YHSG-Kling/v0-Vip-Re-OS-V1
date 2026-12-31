@@ -1,0 +1,25 @@
+
+> vip-smart-real-estate-os@0.0.0 test:server-only-boundary
+> tsx scripts/server-only-boundary-guard.ts
+
+
+═══ 1. No client module reaches a server-only module ═══
+  ✓ ZERO client→server-only import chains (found 0)
+
+═══ 2. The regression that motivated this cannot come back ═══
+  ✓ lib/kernel/agent-identity does not import the server-only resolver —
+    it is reached from app/analytics/page.tsx, which is "use client"
+  ✓ ...and app/analytics/page.tsx does still import agent-identity, so this
+    assertion is testing a live path rather than a dead one
+
+═══ 3. The detector actually detects ═══
+  ✓ an injected "use client" file importing the server-only resolver IS caught
+    by the same walk that reports zero above
+  ✓ ...and it is the ONLY thing caught, so §1's zero is a real zero and not a
+    traversal that quietly stopped early
+  ✓ ...and a TYPE-ONLY import of the same module is NOT flagged, because it is
+    erased and cannot reach the client bundle
+
+══════════════════════════════════════════════════════════════════════
+SERVER-ONLY BOUNDARY — 6 passed, 0 failed
+No client module reaches server-only. The m340 build break cannot recur.
