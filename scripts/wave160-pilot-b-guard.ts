@@ -2,7 +2,7 @@
  * scripts/wave160-pilot-b-guard.ts — Pilot B (brand videos) and its autonomy loop, SIMULATED. Fictional identities,
  * in-memory tables, no provider and no model called. Each control puts a defect back and requires its section to go red.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readdirSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { createRequire } from "node:module"
 import { execFileSync, spawnSync } from "node:child_process"
@@ -590,8 +590,34 @@ async function y() {
   check("behind a keyed presenter is the composition, not black (VP9 alpha under gl swangle)", rows.length > 0 && black.length === 0, black)
 }
 
-const SECTIONS: Record<string, () => Promise<void>> = { y, x, d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
+/** Every composition that can show a generated presenter prints the Studio's AI line; real footage prints none. */
+async function sectionA() {
+  process.stdout.write("\n[a] a generated presenter is always labelled, on all 13 compositions at three shapes\n")
+  const { presenterDisclosureOf, STUDIO_AI_PRESENTER_DISCLOSURE, PRESENTER_DISCLOSURE_WHEN_UNSTATED } = await import("../lib/remotion/composition-geometry")
+  check("a clip with no presenter staged is said to be AI; a stock face gets the Studio's sentence", presenterDisclosureOf({ avatarVideoUrl: "https://x/a.webm" }) === PRESENTER_DISCLOSURE_WHEN_UNSTATED && presenterDisclosureOf({ presenter: { mode: "ai_stock" } }) === STUDIO_AI_PRESENTER_DISCLOSURE)
+  check("control: real footage, no clip and no presenter, needs no line", presenterDisclosureOf({ agentPhotoUrl: "https://x/p.jpg" }) === null && presenterDisclosureOf({ avatarVideoUrl: null }) === null)
+  const shows = readdirSync(join(ROOT, "remotion")).filter((f) => f.endsWith(".tsx") && /<AvatarPIP\b|<ListingPresentationSlide\b[^>]*avatarVideoUrl=\{(?!null)/.test(stripComments(readFileSync(join(ROOT, "remotion", f), "utf8")))).map((f) => f.replace(".tsx", ""))
+  const listed = /\? "(AgentExplainerReel,[A-Za-z,]+)"/.exec(readFileSync(join(ROOT, "scripts/wave160-pilot-b-narrator-proof.ts"), "utf8"))?.[1].split(",") ?? []
+  check(`every composition that mounts a presenter is rendered below (${shows.length})`, shows.length >= 12 && shows.every((c) => listed.includes(c)), shows.filter((c) => !listed.includes(c)))
+  const browser = process.env.REMOTION_BROWSER ?? "/opt/pw-browsers/chromium"
+  if (!existsSync(browser)) { process.stdout.write("  NOT MEASURED: no browser on this host (set REMOTION_BROWSER)\n"); return }
+  const run = spawnSync(join(ROOT, "node_modules/.bin/tsx"), [join(ROOT, "scripts/wave160-pilot-b-narrator-proof.ts")], { env: { ...process.env, W160_PB_LABEL: "1", NODE_OPTIONS: "--max-old-space-size=4096", REMOTION_BROWSER: browser }, encoding: "utf8", maxBuffer: 1e8 })
+  type Row = { id: string; placement: string; variant: string; width: number; height: number; boxes: Array<{ text: string; top: number; bottom: number }> }
+  const rows = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("PIP ")).map((l) => JSON.parse(l.slice(4)) as Row)
+  check("117 renders measured (13 compositions, 3 shapes, 3 cases)", rows.length === 117, { got: rows.length, err: (run.stderr ?? "").slice(-300) })
+  const line = (r: Row) => r.boxes.find((b) => b.text.startsWith("AI presenter:"))
+  const at = (r: Row) => `${r.id} ${r.placement} ${r.variant}`
+  const missing = rows.filter((r) => r.variant !== "real" && !line(r)).map(at)
+  check("the line is in the frame wherever the presenter is generated", rows.length > 0 && missing.length === 0, missing.slice(0, 8))
+  const unsafe = rows.filter((r) => r.variant !== "real" && r.height > r.width).filter((r) => { const b = line(r); return !b || b.top / r.height < 0.13 || b.bottom / r.height > 0.65 }).map(at)
+  check("9:16: the line is inside the platform safe band", rows.length > 0 && unsafe.length === 0, unsafe.slice(0, 8))
+  const extra = rows.filter((r) => r.variant === "real" && line(r)).map(at)
+  check("control: a real-footage reel carries no AI line", rows.length > 0 && extra.length === 0, extra.slice(0, 8))
+}
+
+const SECTIONS: Record<string, () => Promise<void>> = { a: sectionA, y, x, d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["a", "remotion/components/AdPlacementChrome.tsx", "if (!placed && !disclosure) return null", "if (!placed) return null"],
   ["r", "lib/video/caption-plan.ts", "s.at <= at + 4)!.frame", "s.at <= at - 1)!.frame"],
   ["r", "lib/video/promo-composition.ts", "photoLabels:   i.facts.photoLabels,", ""],
   ["y", "lib/video/body-visual-model.ts", '(height / width >= 1.7 ? "bottom-left" : "bottom-right")', '(height / width >= 1.7 ? "top-left" : "bottom-right")'],

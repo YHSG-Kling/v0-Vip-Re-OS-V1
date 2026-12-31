@@ -209,7 +209,9 @@ const AI_PRESENTER_MODES: ReadonlySet<string> = new Set(["ai_stock", "twin"])
  */
 export function presenterDisclosureOf(props: Record<string, unknown> | null | undefined): string | null {
   const p = props?.presenter
-  if (!p || typeof p !== "object") return null
+  // PB r15: an avatar clip in the props IS a generated presenter (D-ID), whatever path staged it. With no `presenter`
+  // stated it is still said to be AI; a stock face arrives with its mode and gets the Studio's sentence below.
+  if (!p || typeof p !== "object") return typeof props?.avatarVideoUrl === "string" && props.avatarVideoUrl.trim() ? PRESENTER_DISCLOSURE_WHEN_UNSTATED : null
   const mode = typeof (p as { mode?: unknown }).mode === "string" ? String((p as { mode: string }).mode) : null
   const raw = (p as { disclosure?: unknown }).disclosure
   const said = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, 160) : ""
