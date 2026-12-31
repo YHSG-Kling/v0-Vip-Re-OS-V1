@@ -408,20 +408,20 @@ export async function dispatchConciergeActionEmail(args: {
   const action = gate.action
 
   const { data: agentUser } = await svc.from("users").select("email").eq("id", user.id).maybeSingle()
-  // The agent's own mailbox, else the tenant's configured sender. Never a
-  // placeholder: "noreply@example.com" both fails SendGrid's verified-sender
+  // The tenant's configured sender, replies to the person who sent it (F7: an agent's sender only when the send asks for
+  // it, never guessed from who pressed the button). Never a placeholder: "noreply@example.com" both fails SendGrid's verified-sender
   // check and OVERRIDES the brokerage's real from-address, because sendEmail
   // resolves params.from first.
   const { resolveOutboundSender, formatSenderOrUndefined, isUsableSender } =
     await import("@/lib/providers/outbound-sender")
-  const fromEmail = isUsableSender(agentUser?.email)
-    ? (agentUser!.email as string)
-    : formatSenderOrUndefined(await resolveOutboundSender(svc as any, action.brokerage_id))
+  // An unreadable sender record leaves `from` unset; sendEmail re-reads it and stops the send with the reason.
+  const fromEmail = formatSenderOrUndefined(await resolveOutboundSender(svc as any, action.brokerage_id).catch(() => null))
 
   const result = await dispatchEmail({
     brokerageId:    action.brokerage_id,
     userId:         user.id,
     agentId:        user.id,
+    replyTo:        isUsableSender(agentUser?.email) ? (agentUser!.email as string) : undefined,
     from:           fromEmail,
     to:             args.recipientEmail,
     subject:        args.subject,

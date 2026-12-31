@@ -97,6 +97,7 @@
 // it never arrives in a request body. The actor is the staff caller
 // (callerUserId) or null for the self-serve signer.
 
+import { ownerTeamName } from "@/lib/kernel/tenant-provisioning-spec"
 import type { ProspectConversionResult } from "@/lib/platform/prospect-conversion"
 import type { TenantOwnerParams, TenantOwnerResult, UserProvisioningParams, ProvisioningResult } from "@/lib/kernel/users"
 import type { ActivationCheckoutInput, ActivationCheckoutResult } from "@/lib/billing/subscription-activation"
@@ -1628,13 +1629,16 @@ export async function provisionTenantStructure(svc: Svc, p: ProvisionStructurePa
     if (ledErr) rec.errors.push(`owner team read refused (${ledErr.message})`)
     else {
       let teamId = ((led ?? [])[0] as { id: string } | undefined)?.id ?? null
+      const { data: place, error: placeErr } = await svc.from("brokerages").select("state, license_state").eq("id", p.brokerageId).maybeSingle()
+      if (placeErr) rec.errors.push(`owner team state read refused (${placeErr.message}); no state team-name rule was applied`)
+      const states = [place?.license_state, place?.state]
       if (!teamId) {
-        const { data: made, error: mErr } = await svc.from("teams").insert({ brokerage_id: p.brokerageId, name: p.brokerageName, team_lead_id: p.ownerUserId }).select("id").single()
+        const { data: made, error: mErr } = await svc.from("teams").insert({ brokerage_id: p.brokerageId, name: ownerTeamName(p.brokerageName, states), team_lead_id: p.ownerUserId }).select("id").single()
         if (mErr || !made) rec.errors.push(`owner team create refused (${mErr?.message ?? "no row"})`)
         else teamId = (made as { id: string }).id
       }
       if (teamId) {
-        rec.teams.push({ key: "owner#0", id: teamId, name: p.brokerageName, locationId: null })
+        rec.teams.push({ key: "owner#0", id: teamId, name: ownerTeamName(p.brokerageName, states), locationId: null })
         await grant({ userId: p.ownerUserId, scope: "team", teamId, access: "leadership" }, "owner team leadership")
       }
     }

@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * WAVE 159 ROUND QZ, pass 11 — LANE YD: register row OI-P10-1. Owner, verbatim (2026-12-26): "Listing status after a
  * compliance-gate deal should go active-under contract."
@@ -321,7 +322,7 @@ async function main(): Promise<void> {
   const render = (el: any): string => { try { return renderToStaticMarkup(el) } catch (e) { return `THREW ${String((e as Error)?.message ?? e).slice(0, 300)}` } }
   const CC = await load("lib/kernel/compliance/consent-component.ts")
   const LABEL = String(CC.CONSENT_COUNSEL_REVIEW_LABEL ?? "")
-  const brokerageRow = { id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example", logo_url: null, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: false, status: "active", deleted_at: null }
+  const brokerageRow = { id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: false, status: "active", deleted_at: null }
   const LP = await load("app/listings/[listingId]/page.tsx")
   const listingPage = async (status: string): Promise<string> => {
     const row = { id: uuid(9), address: "231 Old Ferry Road", city: "Port Wren", state: "FL", zip: "34203", list_price: 612000, bedrooms: 4, bathrooms: 3, sqft: 2410, description: "A home.", property_type: "single_family", year_built: 2004, mls_number: "PW9", status, agent_id: null, brokerage_id: "b1", go_live_date: null, deleted_at: null }
@@ -331,6 +332,10 @@ async function main(): Promise<void> {
     return el.value && !(el.value as any).__threw ? render(el.value) : `NOT RENDERED ${(el.value as any)?.__threw ?? ""}`
   }
   const active = await listingPage("active"), pending = await listingPage("pending")
+  brokerageRow.logo_url = null as never
+  const bareListing = await listingPage("active")
+  brokerageRow.logo_url = "https://cdn.example.test/logo.png" as never
+  check("OI-W160-13 control — the same listing page with no logo on file is held", /This page is on hold/.test(bareListing) && !bareListing.includes("231 Old Ferry Road"))
   const ldOf = (html: string): string => [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => decode(m[1])).join("\n")
   const OUTSIDE = "I'm a real estate agent representing a buyer"
   check("YD4 POSITIVE CONTROL: an ACTIVE listing offers the showing — the header link, the hero link, the card's request and its form, the outside-agent form — and its schema.org Offer claims InStock",

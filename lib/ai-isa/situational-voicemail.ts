@@ -5,6 +5,8 @@
 // the person's real situation ("a couple 3-beds in your range just came up — wanted you to
 // have first look") converts far better than "just checking in". This is the pure, testable
 // copy core; engageContact passes the output to orchestrateVoicedropSend as a scriptOverride.
+// Wave 160 LP1: a recorded drop no longer SPEAKS it — the audible words are fixed (lib/voice/twilio-outbound.ts:93
+// composeVoicemailMessage). It is kept as the send's recorded intent.
 //
 // Spoken-length disciplined (≤ ~25s ≈ ~55 words) and FAIR-HOUSING SAFE BY CONSTRUCTION:
 // references the person's STAGE + INTENT only — never race, religion, sex, national origin,

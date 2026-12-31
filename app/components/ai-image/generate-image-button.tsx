@@ -26,8 +26,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select"
-import { Sparkles, Loader2, AlertCircle, RefreshCw, ImageOff } from "lucide-react"
-import { Switch } from "@/components/ui/switch"
+import { Sparkles, Loader2, AlertCircle, RefreshCw } from "lucide-react"
 import {
   generateMarketingImage,
 } from "@/app/actions/generate-marketing-image"
@@ -92,7 +91,6 @@ export function GenerateImageButton(props: Props) {
   const [generatedUrl, setGeneratedUrl] = useState<string | null>(null)
   const [generatedAssetId, setGeneratedAssetId] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
-  const [noLogo, setNoLogo] = useState(props.defaultNoLogo ?? false)
   const [isPending, startTransition] = useTransition()
 
   function reset() {
@@ -119,7 +117,6 @@ export function GenerateImageButton(props: Props) {
         listingId: props.listingId,
         campaignId: props.campaignId,
         tags: props.tags,
-        noLogo,
       })
       if (result.success && result.imageUrl) {
         setGeneratedUrl(result.imageUrl)
@@ -220,18 +217,8 @@ export function GenerateImageButton(props: Props) {
               </div>
             </div>
 
-            {/* Logo / name toggle */}
-            <div className="flex items-center justify-between rounded-lg border px-3 py-2 text-sm">
-              <div className="flex items-center gap-2">
-                <ImageOff className="h-3.5 w-3.5 text-muted-foreground" />
-                <span className="text-muted-foreground">Use name text instead of logo</span>
-              </div>
-              <Switch
-                checked={noLogo}
-                onCheckedChange={setNoLogo}
-                disabled={isPending}
-              />
-            </div>
+            {/* TOMBSTONE (OI-W160-13): the "Use name text instead of logo" switch was removed — public marketing carries the
+                logo, and lib/ai/image-generation.ts generateImage refuses noLogo unless the image is MLS-clean. */}
 
             {/* Result preview */}
             {generatedUrl && (

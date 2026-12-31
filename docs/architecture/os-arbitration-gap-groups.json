@@ -1,7 +1,7 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3112,
+  "working": 3128,
   "owner-held": 68,
   "missing": 58
  },
@@ -149,14 +149,14 @@
    "sample": []
   },
   "evidenceCreditedByAnAppendOnlySuffixTable": {
-   "rows": 89,
+   "rows": 85,
    "note": "evidence is a write to a record-suffixed table that is not a log BY NAME but that no runtime code rewrites (append-only: compliance_events, contact_consent_events, usage_events …). Taken as a ledger by rule; a gate's own ledger (compliance_events) evidences the decision on the path, not the action's outcome",
    "byTable": {
-    "compliance_events": 60,
+    "compliance_events": 58,
     "mission_events": 8,
-    "phone_number_events": 7,
-    "contact_consent_events": 5,
+    "phone_number_events": 6,
     "usage_events": 5,
+    "contact_consent_events": 4,
     "video_engagement_events": 2,
     "podcast_analytics_events": 1,
     "workflow_webhook_events": 1

@@ -301,7 +301,7 @@ export function EnrichmentPanel({ contactId }: Props) {
             <div>
               <p className="text-xs font-medium mb-1.5 flex items-center gap-1.5">
                 <ShieldCheck className="h-3 w-3" />
-                Detected life changes
+                Possible life changes (unconfirmed)
               </p>
               {lifeChanges.length === 0 ? (
                 <p className="text-xs text-muted-foreground">None detected.</p>

@@ -16,14 +16,58 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/service"
+import type { SuppressionChannel } from "@/lib/kernel/compliance/check-suppression"
 
 type SuppressionReason =
   | "explicit_opt_out"
+  /** A STOP texted to us on ANY messaging channel (SMS, WhatsApp, RCS): despite the name it binds ALL automated texts and
+   *  calls, never email or mail (OI-W160-10). Migration m1602 adds it to the live CHECK; m1608 lets it widen. */
+  | "sms_stop"
   | "tcpa_violation"
   | "federal_dnc"
   | "spam_complaint"
   | "litigator"
   | "manual_admin"
+
+const EVERY_CHANNEL: readonly SuppressionChannel[] = ["email", "sms", "phone", "mail"]
+const TELEPHONE: readonly SuppressionChannel[] = ["sms", "phone"] // calls and texts
+
+/** THE ONE reason-to-channels map (CLAUDE.md §6): the reader (check-suppression.ts), the writer below and m1608's trigger
+ *  all derive from it. */
+export const REASON_CHANNELS: Readonly<Record<SuppressionReason, readonly SuppressionChannel[]>> = {
+  sms_stop: TELEPHONE,
+  federal_dnc: TELEPHONE,
+  spam_complaint: EVERY_CHANNEL,
+  explicit_opt_out: EVERY_CHANNEL,
+  litigator: EVERY_CHANNEL,
+  tcpa_violation: EVERY_CHANNEL,
+  manual_admin: EVERY_CHANNEL,
+}
+/** An unknown or missing reason binds every channel (fail closed). */
+export const blockedChannels = (reason: string | null | undefined): readonly SuppressionChannel[] => REASON_CHANNELS[reason as SuppressionReason] ?? EVERY_CHANNEL
+const covers = (held: string, asked: string) => blockedChannels(asked).every((c) => blockedChannels(held).includes(c))
+
+/**
+ * The person is already listed and now asks for MORE: an all-channel reason must not be lost to the unique key behind a
+ * narrower row. Widen it (only ever to a strictly wider scope, as m1608's trigger enforces), count exactly one row, read it back.
+ * null = the entry now binds every channel; otherwise why it does not.
+ */
+async function widenEntry(supabase: any, column: "phone_digits" | "email", value: string, reason: SuppressionReason): Promise<string | null> {
+  const { data, error } = await supabase.from("platform_suppression_list").select("id, reason").eq(column, value).limit(5)
+  if (error) return `the existing entry could not be read: ${error.message}`
+  const found = (data ?? []) as Array<{ id: string; reason: string }>
+  if (found.length === 0) return "the existing entry was not found"
+  if (found.some((r) => covers(r.reason, reason))) return null // equal or wider already: nothing changes
+  const target = reason
+  for (const row of found) {
+    const { data: changed, error: upErr } = await supabase.from("platform_suppression_list").update({ reason: target }).eq("id", row.id).eq("reason", row.reason).select("id")
+    if (upErr) return `${row.reason} could not be widened to ${target}: ${upErr.message}`
+    if ((changed ?? []).length !== 1) return `${row.reason} was not widened to ${target} (${(changed ?? []).length} rows changed)`
+    const { data: back, error: backErr } = await supabase.from("platform_suppression_list").select("reason").eq("id", row.id).maybeSingle()
+    if (backErr || back?.reason !== target) return `${row.reason} still reads ${back?.reason ?? "unknown"} after widening to ${target}`
+  }
+  return null
+}
 
 function normalizePhoneDigits(phone: string | null | undefined): string | null {
   if (!phone) return null
@@ -122,6 +166,7 @@ export async function addToSuppressionList(params: {
     })
   }
 
+  const failures: string[] = [] // every identifier is attempted: a phone that cannot widen never costs the email its row
   for (const row of inserts) {
     let { error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single()
     // A DO-NOT-CONTACT IS NEVER LOST TO ITS PROVENANCE (wave 158, m1292). source_brokerage_id is a foreign key to brokerages
@@ -136,11 +181,23 @@ export async function addToSuppressionList(params: {
       row.notes = note
       ;({ error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single())
     }
-    // A unique violation means already on the list = success. Anything else is a
-    // DNC that did NOT take — never report it as suppressed.
-    if (suppressErr && (suppressErr as { code?: string }).code !== "23505") {
-      return { added: false, reason: `suppression_refused: ${suppressErr.message}` }
+    // Until m1602 is applied the CHECK refuses "sms_stop" (23514): the stop is recorded under the BROADER reason, never lost.
+    if ((suppressErr as { code?: string } | null)?.code === "23514" && row.reason === "sms_stop") {
+      console.error("[suppression-list] 'sms_stop' is not yet a stored reason (m1602 unapplied) — recorded as explicit_opt_out")
+      row.reason = "explicit_opt_out"
+      ;({ error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single())
     }
+    // A unique violation means already on the list — success, unless the entry is narrower than what is asked now (widened
+    // under m1608; refused and said until then). Anything else is a DNC that did NOT take — never report it as suppressed.
+    if (suppressErr && (suppressErr as { code?: string }).code === "23505") {
+      const why = row.phone_digits ? await widenEntry(supabase, "phone_digits", String(row.phone_digits), params.reason) : await widenEntry(supabase, "email", String(row.email), params.reason)
+      if (why) failures.push(why)
+    } else if (suppressErr) failures.push(suppressErr.message)
+  }
+
+  if (failures.length > 0) {
+    console.error(`[suppression-list] ${params.reason} NOT fully recorded: ${failures.join("; ")}`)
+    return { added: false, reason: `suppression_refused: ${failures.join("; ")}` }
   }
 
   return { added: true, reason: `suppressed_${params.reason}` }

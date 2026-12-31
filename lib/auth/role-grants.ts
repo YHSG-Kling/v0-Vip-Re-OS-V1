@@ -285,3 +285,58 @@ export async function withTenantRoleGrants<A extends { userId: string; grantedRo
   const roles = r.grants.filter((g) => g.brokerage_id === brokerageId && !!g.role).map((g) => String(g.role))
   return { actor: { ...actor, grantedRoles: roles }, note: null }
 }
+
+/** PURE: the owner the tenant-creation record names (brokerages.billing_metadata.provisioning.owner_user_id), or null. */
+export function ownerOfRecordFrom(billingMetadata: unknown): string | null {
+  if (!billingMetadata || typeof billingMetadata !== "object") return null
+  const prov = (billingMetadata as { provisioning?: unknown }).provisioning
+  if (!prov || typeof prov !== "object") return null
+  const id = (prov as { owner_user_id?: unknown }).owner_user_id
+  return typeof id === "string" && id.trim() ? id.trim() : null
+}
+
+/**
+ * THE ONE RANK RULE FOR CHANGING ANOTHER MEMBER — written by fix lane FP1 inside revokeMemberAccess (wave 159 round QZ, independent
+ * review A, P2-7) and moved here, unchanged, by fix lane FP3 (FP1 note 5) so updateUser asks the SAME question: updateUser could
+ * set the broker_owner's `status` to suspended, or change their role, from a peer admin seat — the very act revokeMemberAccess
+ * refuses. Nobody changes the tenant's owner (the owner of record, ownerOfRecordFrom above, or a
+ * team-scale tenant's principal, resolveTenantPrincipalTeamLead), nor a seat ranked AT OR ABOVE their own by the one authority
+ * ordering (lib/auth/role-grants.ts authorityRankOf — the user type and every grant pinned to this tenant; the owner of record and
+ * a tenant principal rank as the broker_owner). Every fact is read; a read that fails refuses (fail closed). Returns null when the
+ * change may go ahead, otherwise the door's own sentence. Lives here (not in a "use server" file) so no door re-spells it.
+ */
+export async function memberRankRefusal(
+  service: any,
+  at: { brokerageId: string; callerUserId: string; callerRole: string; callerIsPrincipal: boolean; targetUserId: string; targetUserType: string | null | undefined },
+  words: { owner: string; atOrAbove: string; unreadable: string },
+): Promise<string | null> {
+  const [{ authorityRankOf, readRoleGrants }, { resolveTenantPrincipalTeamLead }] = await Promise.all([
+    import("@/lib/auth/role-grants"), import("@/lib/auth/resolve-user-role"),
+  ])
+  const [{ data: brk, error: brkErr }, callerGrants, targetGrants, targetPrincipal] = await Promise.all([
+    service.from("brokerages").select("billing_metadata").eq("id", at.brokerageId).maybeSingle(),
+    readRoleGrants(service, at.callerUserId), readRoleGrants(service, at.targetUserId), resolveTenantPrincipalTeamLead(service, at.targetUserId, at.brokerageId),
+  ])
+  if (brkErr || !brk || !callerGrants.ok || !targetGrants.ok || !targetPrincipal.ok) return words.unreadable
+  const ownerOfRecord = ownerOfRecordFrom((brk as { billing_metadata?: unknown }).billing_metadata)
+  if (ownerOfRecord === at.targetUserId || targetPrincipal.isPrincipal) return words.owner
+  const rankOf = (userType: string | null | undefined, grants: Array<{ role: string | null; brokerage_id: string | null }>, owner: boolean) =>
+    Math.min(authorityRankOf(userType), ...grants.filter((g) => g.brokerage_id === at.brokerageId).map((g) => authorityRankOf(g.role)), owner ? authorityRankOf("broker_owner") : Number.POSITIVE_INFINITY)
+  const callerRank = rankOf(at.callerRole, callerGrants.grants, ownerOfRecord === at.callerUserId || at.callerIsPrincipal)
+  const targetRank = rankOf(at.targetUserType, targetGrants.grants, false)
+  if (targetRank <= callerRank) return words.atOrAbove
+  return null
+}
+
+/** A supervisor acting on ANOTHER seat's held or connected account: the caller must rank above that seat, by the rule above.
+ *  Returns why not, or null. */
+export async function seatSupervisionRefusal(service: any, at: { brokerageId: string; callerUserId: string; callerUserType: string; targetUserId: string }): Promise<string | null> {
+  if (at.targetUserId === at.callerUserId) return "Nothing was changed: you cannot do this to your own account."
+  const [{ resolveTenantPrincipalTeamLead }, target] = await Promise.all([
+    import("@/lib/auth/resolve-user-role"), service.from("users").select("user_type").eq("id", at.targetUserId).eq("brokerage_id", at.brokerageId).maybeSingle(),
+  ])
+  const caller = await resolveTenantPrincipalTeamLead(service, at.callerUserId, at.brokerageId)
+  if (target.error || !target.data || !caller.ok) return "Nothing was changed: the two seats could not be compared."
+  return memberRankRefusal(service, { brokerageId: at.brokerageId, callerUserId: at.callerUserId, callerRole: at.callerUserType, callerIsPrincipal: caller.isPrincipal, targetUserId: at.targetUserId, targetUserType: (target.data as { user_type?: string | null }).user_type },
+    { owner: "Nothing was changed: this is the workspace owner's account. Only platform support can change its hold.", atOrAbove: "Nothing was changed: this takes someone who ranks above the person who holds the account.", unreadable: "Nothing was changed: the two seats could not be compared." })
+}

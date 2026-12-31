@@ -9,7 +9,8 @@
  */
 import { createServiceClient } from "@/lib/supabase/service"
 import { getConnector, loadConnectorCredential } from "./connectors/registry"
-import { isPerformancePending, type PerformanceFetchResult, type ProviderPerformanceRow } from "./connectors/types"
+import { adOwnerOfCampaign } from "./connection-status"
+import { adProviderSaysServing, isPerformancePending, type PerformanceFetchResult, type ProviderPerformanceRow } from "./connectors/types"
 import { recordAdPerformanceSnapshot, detectCreativeFatigue } from "./creative-fatigue-runner"
 import { stampReadingProvenance } from "./ad-engagement-decay"
 
@@ -78,16 +79,21 @@ export async function ingestAdPerformance(
   const supabase = client ?? createServiceClient()
   const { data: campaigns, error: campaignsError } = await supabase
     .from("ad_campaigns")
-    .select("id, platform, status, targeting_config, campaign_name")
+    .select("id, platform, status, targeting_config, campaign_name, agent_user_id, team_id")
     .eq("brokerage_id", brokerageId)
-    .in("status", ["live", "launching"])
+    .in("status", ["live", "launching", "paused"]) // paused: only those awaiting activation at the provider (filtered below)
   if (campaignsError) {
     // supabase-js RESOLVES a refusal; an un-read error here reported "0 live
     // campaigns" for a tenant whose read was refused.
     console.error("[ad-performance-ingest] ad_campaigns read refused:", campaignsError.message)
     return { campaigns: 0, ingested: 0, skipped: 0, historyRecorded: 0, fatigued: 0 }
   }
-  const live = (campaigns ?? []) as Array<{ id: string; platform: string; targeting_config: Record<string, unknown> | null; campaign_name: string | null }>
+  // WAVE 160 (lane F5): a campaign created paused at the provider is asked for its status each pass and becomes 'live' only when
+  // the provider says it is serving. A campaign someone paused here is not one of them.
+  const live = ((campaigns ?? []) as Array<{ id: string; platform: string; status?: string; targeting_config: Record<string, unknown> | null; campaign_name: string | null }>)
+    // Round 3: a campaign paused here keeps having its spend recorded until the platform has confirmed the pause.
+    .filter((c) => c.status !== "paused" || c.targeting_config?.provider_activation === "awaiting"
+      || (!!c.targeting_config?.external_campaign_id && !c.targeting_config?.provider_pause_confirmed_at))
 
   let ingested = 0, skipped = 0, historyRecorded = 0, fatigued = 0
   const ingestedCampaigns: Array<{ id: string; name: string | null }> = []
@@ -100,8 +106,12 @@ export async function ingestAdPerformance(
     // The platform's campaign id is stored on targeting_config.external_campaign_id once launched.
     const externalId = (c.targeting_config?.external_campaign_id as string | undefined) ?? null
     if (!externalId) { skipped++; continue }
-    if (!credCache.has(c.platform)) credCache.set(c.platform, await loadConnectorCredential(brokerageId, c.platform, supabase))
-    const cred = credCache.get(c.platform)
+    // Read on the account that paid.
+    const pin = (c.targeting_config?.payer as { credential_id?: string | null } | undefined)?.credential_id
+    const owner = adOwnerOfCampaign(c as { agent_user_id?: string | null; team_id?: string | null; targeting_config?: unknown })
+    const account = `${c.platform}:${pin ?? JSON.stringify(owner)}`
+    if (!credCache.has(account)) credCache.set(account, await loadConnectorCredential(brokerageId, c.platform, supabase, { credentialId: pin, owner }))
+    const cred = credCache.get(account)
     if (!cred) { skipped++; continue }
 
     // THE PROVIDER'S OWN STATUS (wave 146, lane 146E — ruling 8 "submission/status, approval" readback): a connector
@@ -120,6 +130,28 @@ export async function ingestAdPerformance(
         else c.targeting_config = nextCfg
       } catch (e) {
         console.error("[ad-performance-ingest] provider status read failed for", c.id, (e as Error).message)
+      }
+    }
+
+    if (c.status === "paused") {
+      const state = (c.targeting_config?.provider_status as { state?: string | null } | undefined)?.state
+      const awaiting = c.targeting_config?.provider_activation === "awaiting"
+      const serving = adProviderSaysServing(state)
+      // Switched on (or unconfirmed paused) → its spend is recorded. Created-paused and waiting to be turned on → nothing to read.
+      if (awaiting && !serving && !["requested", "switching_on"].includes(String(c.targeting_config?.activation_step))) { skipped++; continue }
+      const patch: Record<string, unknown> | null = serving
+        // The platform says it is serving: the OS does not go on calling it paused.
+        ? { provider_activation: null, provider_activation_note: null, ...(awaiting ? {} : { pause_failed: "the ad platform still reports it running" }) }
+        : !awaiting && state === "paused" ? { provider_pause_confirmed_at: new Date().toISOString() } : null
+      if (patch) {
+        const nextCfg = { ...(c.targeting_config ?? {}), ...patch }
+        const { data: moved, error: moveErr } = await supabase.from("ad_campaigns").update({ status: serving ? "live" : "paused", targeting_config: nextCfg })
+          .eq("id", c.id).eq("brokerage_id", brokerageId).eq("status", "paused").select("id")
+        if (moveErr || !Array.isArray(moved) || moved.length !== 1) {
+          console.error("[ad-performance-ingest] the provider's status for this campaign was not recorded:", c.id, moveErr?.message ?? "no row matched")
+          skipped++; continue
+        }
+        c.targeting_config = nextCfg
       }
     }
 

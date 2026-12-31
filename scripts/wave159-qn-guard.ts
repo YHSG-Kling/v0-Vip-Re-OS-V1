@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/wave159-qn-guard.ts — test:wave159-qn · WAVE 159 · ROUND QZ · LANE QN (gates QZ18, Z07, Z08).
  *
@@ -254,8 +255,8 @@ function world(o: { noFacts?: boolean; missingColumns?: Record<string, string[]>
   const m = memSupabase({
     brokerages: [
       { id: BA, name: "Alder Realty", dba: null, address: "410 Harbor Street", address_line2: "Suite 200", city: "Naples", state: "FL", zip: "34102", phone: "239-555-0100", primary_color: "#1f4e5f", logo_url: "https://cdn.example.test/brand/alder-wordmark.png", website: "alder.example.test", license_number: "BK3000001", license_state: "FL", plan_tier: "multi_location", billing_metadata: null },
-      { id: BB, name: "Birch Homes", dba: null, address: "88 Willow Avenue", address_line2: null, city: "Sarasota", state: "FL", zip: "34236", phone: "941-555-0100", primary_color: "#5b3a6b", logo_url: null, website: null, license_number: "BK3000002", license_state: "FL", plan_tier: "solo", billing_metadata: null },
-      { id: BC, name: "Cedar Coast Realty", dba: null, address: "1200 Main Street", address_line2: null, city: "Fort Myers", state: "FL", zip: "33901", phone: "239-555-0300", primary_color: "#3d5a3a", logo_url: null, website: null, license_number: "BK3000003", license_state: "FL", plan_tier: "solo", billing_metadata: null },
+      { id: BB, name: "Birch Homes", dba: null, address: "88 Willow Avenue", address_line2: null, city: "Sarasota", state: "FL", zip: "34236", phone: "941-555-0100", primary_color: "#5b3a6b", logo_url: "https://cdn.example.test/brand/bb.png", website: null, license_number: "BK3000002", license_state: "FL", plan_tier: "solo", billing_metadata: null },
+      { id: BC, name: "Cedar Coast Realty", dba: null, address: "1200 Main Street", address_line2: null, city: "Fort Myers", state: "FL", zip: "33901", phone: "239-555-0300", primary_color: "#3d5a3a", logo_url: "https://cdn.example.test/brand/bc.png", website: null, license_number: "BK3000003", license_state: "FL", plan_tier: "solo", billing_metadata: null },
     ],
     locations: [
       { id: LA1, brokerage_id: BA, status: "active", managing_broker_user_id: U_BRKA1, name: "Harbor", dba: "Alder Realty Harbor Office", legal_name: null, license_number: null, license_state: null, brand_overrides: null },
@@ -527,6 +528,13 @@ async function main() {
     const footOk = (k: "A" | "B" | "C", n: number) => { const f = (issues[k] as any).footer; return !!f && f.footer?.missing?.length === 0 && String(f.footer?.unsubscribeUrl ?? "").includes(`c=${C(n)}`) && String(f.footer?.unsubscribeUrl ?? "").includes(`t=${TOK(n)}`) && /^<https:\/\/[^>]+\/api\/unsubscribe\?[^>]*c=/.test(String(f.headers?.["List-Unsubscribe"] ?? "")) && f.headers?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click" && /\/unsubscribe\?c=/.test(footed[k] ?? "") }
     check("QZ18 CARRIED — EVERY issue (all three markets, the no-news one included) carries a valid unsubscribe: the footer's link with the reader's own token, the one-click headers, nothing missing", footOk("A", 1) && footOk("B", 11) && footOk("C", 21),
       ["A", "B", "C"].map((k) => ({ k, missing: (issues as any)[k].footer?.footer?.missing, url: (issues as any)[k].footer?.footer?.unsubscribeUrl, h: (issues as any)[k].footer?.headers })))
+    // FIXTURE MOVED (OI-W160-13) control: the same no-news issue with its brokerage's logo removed is named missing, so it is held.
+    Z.mem = issues.C.db
+    const firmC = (issues.C.db.tables.brokerages as Row[]).find((r) => r.id === BC)!, keptLogo = firmC.logo_url
+    firmC.logo_url = null
+    const bareC = assembleEmail && issues.C.row ? (await quiet(() => assembleEmail({ bodyHtml: "<p>Fictional issue.</p>", bodyText: "Fictional issue.", userId: U_AGC1, brokerageId: BC, contactId: C(21), commercial: true, channelPurpose: "campaign" }))).r as any : null
+    firmC.logo_url = keptLogo
+    check("QZ18 NEGATIVE (OI-W160-13 control) the same tenant with no logo on file: the footer names the logo as missing", !!bareC?.footer?.missing?.some((m: string) => /your logo/.test(m)), bareC?.footer?.missing)
   }
 
   // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════

@@ -36,6 +36,7 @@
 // stripe-subscription-ops precedent).
 
 import { currentUsagePeriod } from "@/lib/usage/period"
+import { readAITokenLedger, readAITokensUsed, sumAITokens, type AITokenLedgerRow } from "@/lib/usage/period"
 import { isStripeConfigured } from "@/lib/billing/stripe-subscription-ops"
 import {
   chooseOverageChannel,
@@ -185,16 +186,25 @@ export async function getAIOverageStatus(
       .reduce((sum: number, r) => sum + Number(r.extra_tokens ?? 0), 0)
   }
 
-  // 4. Usage — the ONE canon. Reader keys on period_start alone (m474).
-  const { data: counter, error: counterError } = await svc
-    .from("usage_counters")
-    .select("value")
-    .eq("brokerage_id", brokerageId)
-    .eq("metric", metric)
-    .eq("period_start", periodStartIso)
-    .maybeSingle()
-  if (counterError) return { ok: false, error: `usage_counters read refused: ${counterError.message}` }
-  const usedTokens = Number(counter?.value ?? 0) // no row = genuinely zero usage
+  // 4. Usage. AI TOKENS come off the cost ledger (ai_tool_usage, CLAUDE.md §5) — the SAME read meter_readings.ai_tokens is
+  // rebuilt from, so the meter and the invoice cannot disagree (F7: the usage_counters increment is a read-then-write that
+  // loses concurrent calls, so no AI-token reader uses it). Other metrics have no ledger: their counter (m474).
+  let usedTokens: number
+  if (metric === AI_OVERAGE_METRIC) {
+    const ledger = await readAITokenLedger(svc, brokerageId, periodStartIso, periodEndIso)
+    if (!ledger.ok) return { ok: false, error: `ai_tool_usage read refused: ${ledger.error}` }
+    usedTokens = sumAITokens(ledger.rows)
+  } else {
+    const { data: counter, error: counterError } = await svc
+      .from("usage_counters")
+      .select("value")
+      .eq("brokerage_id", brokerageId)
+      .eq("metric", metric)
+      .eq("period_start", periodStartIso)
+      .maybeSingle()
+    if (counterError) return { ok: false, error: `usage_counters read refused: ${counterError.message}` }
+    usedTokens = Number(counter?.value ?? 0) // no row = genuinely zero usage
+  }
 
   const derived = deriveAIOverage({
     usedTokens,
@@ -206,6 +216,12 @@ export async function getAIOverageStatus(
 
   return { ok: true, brokerageId, planTier, overageAllowed, periodStartIso, periodEndIso, planTermsVersion: (limitRow?.updated_at as string | null | undefined) ?? null, ...derived }
 }
+
+// ── THE ONE AI-TOKEN DERIVATION (wave 160, F7) ───────────────────────────────
+// TOMBSTONE (wave 160 integration): readAITokenLedger / readAITokensUsed / sumAITokens live in the leaf lib/usage/period.ts and
+// are re-exported here. fair-use and check-cap (in proxy.ts's graph) imported this file, which pulled the action ledger and with
+// it the kernel into the proxy (1,043 modules against a ceiling of 40 — test:proxy-graph-budget).
+export { readAITokenLedger, readAITokensUsed, sumAITokens, type AITokenLedgerRow }
 
 // ── PERIOD-CLOSE BILLING WRITETHROUGH ────────────────────────────────────────
 
@@ -308,20 +324,31 @@ export async function runAIOverageBilling(opts?: { now?: Date; metric?: OverageB
     return stripeClient
   }
 
-  // Candidates: only tenants that actually metered AI tokens in the period.
-  const { data: counters, error: countersError } = await svc
-    .from("usage_counters")
-    .select("brokerage_id, value")
-    .eq("metric", metric)
-    .eq("period_start", periodStartIso)
-  if (countersError) {
-    return { ok: false, error: `usage_counters read refused: ${countersError.message}` }
+  // Candidates: only tenants that actually metered in the period — AI tokens by the ledger, the other metrics by counter.
+  let counters: Array<{ brokerage_id: string | null }>
+  if (metric === AI_OVERAGE_METRIC) {
+    const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+    const used = await readRosterPages<{ brokerage_id: string | null }>((from, to) =>
+      svc.from("ai_tool_usage").select("brokerage_id").gt("tokens_used", 0)
+        .gte("created_at", periodStartIso).lt("created_at", periodEndIso).order("id").range(from, to))
+    if (!used.ok) return { ok: false, error: `ai_tool_usage read refused: ${used.error}` }
+    counters = [...new Set(used.rows.map((r) => r.brokerage_id))].map((brokerage_id) => ({ brokerage_id }))
+  } else {
+    const { data, error: countersError } = await svc
+      .from("usage_counters")
+      .select("brokerage_id, value")
+      .eq("metric", metric)
+      .eq("period_start", periodStartIso)
+    if (countersError) {
+      return { ok: false, error: `usage_counters read refused: ${countersError.message}` }
+    }
+    counters = data ?? []
   }
 
   const outcomes: OverageBillingOutcome[] = []
   const push = (o: OverageBillingOutcome) => { outcomes.push(o); return o }
 
-  for (const row of counters ?? []) {
+  for (const row of counters) {
     const brokerageId = row.brokerage_id as string
     if (!brokerageId) continue
 

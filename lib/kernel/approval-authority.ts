@@ -1713,9 +1713,9 @@ export const DECISION_DOMAINS: Record<DecisionDomain, DecisionDomainRule> = {
     label: "High-risk platform, security and legal",
     seats: AGENT_ACTION_APPROVER_USER_TYPES,
     assignedOnly: new Set<string>(),
-    protectedActs: ["public_release"], protectedSeats: new Set<string>(),
+    protectedActs: ["public_release", "shared_state_rule"], protectedSeats: new Set<string>(),
     who: "The existing privileged seat (owner, broker or admin), with separation of duty where the act requires it.",
-    protectedRule: "A public release needs the platform owner's explicit authorization — no tenant seat and no AI releases it.",
+    protectedRule: "A public release needs the platform owner's explicit authorization, and a state rule every brokerage shares is changed by platform staff — no tenant seat and no AI does either.",
     machine: "The AI prepares evidence and runs only operations it was specifically authorized for; it never acts as a privileged person.",
     door: "Owner-held release",
   },
@@ -1731,6 +1731,7 @@ const aSeat = (seat: string | null | undefined) => { const w = seatWords(seat); 
 const ACT_WORDS: Record<string, string> = {
   paid_spend: "approve paid spend", verify: "mark an item verified", payment_destination: "change where a payment goes",
   disbursement: "release a disbursement", settlement: "settle funds", public_release: "approve a public release",
+  shared_state_rule: "change a state rule every brokerage shares",
 }
 
 /** users.status carries no CHECK; these words mean the seat may not act (deleted_at set also means so). */
@@ -3207,4 +3208,55 @@ export async function loadAuthorityControls(client: Db | undefined, session: { u
  */
 export function isContentPieceKind(kind: string | null | undefined): kind is ContentPieceKind {
   return (CONTENT_PIECE_KINDS as readonly string[]).includes(String(kind ?? ""))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AD SPEND SOMEBODY ELSE PAYS FOR (OI-W160-12). On an agent- or team-paid campaign only the payer releases spend; anybody who
+// may approve ad actions may PAUSE it, and nothing else.
+
+/** Who alone releases this campaign's spend; null = the tenant's own money. Throws when it cannot be read: nobody releases on a guess. */
+export async function adSpendReleaser(client: Db | undefined, brokerageId: string, campaignId: string): Promise<{ releaseUserId: string | null; waitsFor: string; campaignName?: string } | null> {
+  const svc = await db(client)
+  const { data, error } = await svc.from("ad_campaigns").select("campaign_name, targeting_config").eq("brokerage_id", brokerageId).eq("id", campaignId).maybeSingle()
+  if (error || !data) throw new Error(`who pays for this ad could not be read (${error?.message ?? "no such campaign"})`)
+  const c = data as { campaign_name?: string | null; targeting_config?: { payer?: { owner_type?: string; owner_id?: string } | null } | null }
+  const { adSpendCounts } = await import("@/lib/lead-assignment/paid-source-owner")
+  if (adSpendCounts(c.targeting_config, null)) return null
+  const { resolvePlanTier } = await import("@/lib/billing/plan-tier")
+  if (adSpendCounts(c.targeting_config, await resolvePlanTier(svc as never, brokerageId))) return null
+  const payer = c.targeting_config!.payer!
+  let releaseUserId = payer.owner_type === "agent" ? payer.owner_id ?? null : null
+  if (payer.owner_type === "team") {
+    const team = await svc.from("teams").select("team_lead_id").eq("brokerage_id", brokerageId).eq("id", payer.owner_id ?? "").maybeSingle()
+    if (team.error) throw new Error(`the paying team could not be read (${team.error.message})`)
+    releaseUserId = (team.data as { team_lead_id?: string | null } | null)?.team_lead_id ?? null
+  }
+  return { releaseUserId, waitsFor: payer.owner_type === "team" ? "your team lead" : "the agent who pays", campaignName: c.campaign_name ?? undefined }
+}
+
+/** May this person run this queued ad action? null = not another payer's money (the ordinary approver seats decide). */
+export async function adPayerVerdict(client: Db | undefined, input: { actionId: string; userId: string; brokerageId: string }): Promise<{ ok: true } | { ok: false; reason: string } | null> {
+  const svc = await db(client)
+  const { data, error } = await svc.from("ad_manager_actions").select("brokerage_id, action_type, action_input").eq("id", input.actionId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (error) return { ok: false, reason: `the request could not be read (${error.message})` }
+  const row = data as { brokerage_id: string; action_type: string; action_input?: { campaign_id?: string } | null } | null
+  if (!row?.action_input?.campaign_id || row.action_type === "pause_ad_campaign") return null
+  let who: Awaited<ReturnType<typeof adSpendReleaser>>
+  try { who = await adSpendReleaser(svc, row.brokerage_id, row.action_input.campaign_id) } catch (e) { return { ok: false, reason: (e as Error).message } }
+  if (!who) return null
+  if (who.releaseUserId && who.releaseUserId === input.userId) return { ok: true }
+  return { ok: false, reason: `only ${who.waitsFor} can approve or reject spend on this ad, because they pay for it; you may pause it` }
+}
+
+/** The proposals addressed to this person (release_user_id) and still waiting — what their ads page shows them. */
+export async function adProposalsWaitingFor(client: Db | undefined, brokerageId: string, userId: string): Promise<{ rows: Array<{ id: string; campaignName: string; change: string; why: string }>; error: string | null }> {
+  const svc = await db(client)
+  const { data, error } = await svc.from("ad_manager_actions").select("id, action_type, action_input, rationale")
+    .eq("brokerage_id", brokerageId).eq("status", "proposed").contains("action_input", { release_user_id: userId }).limit(20)
+  if (error) return { rows: [], error: error.message ?? "refused" }
+  const rows = ((data ?? []) as Array<{ id: string; action_type: string; action_input?: { campaign_name?: string; new_daily_budget?: number } | null; rationale?: string | null }>).map((r) => ({
+    id: r.id, campaignName: r.action_input?.campaign_name ?? "Your ad",
+    change: r.action_input?.new_daily_budget ? `daily budget $${r.action_input.new_daily_budget}` : r.action_type.replace(/_/g, " "), why: r.rationale ?? "",
+  }))
+  return { rows, error: null }
 }

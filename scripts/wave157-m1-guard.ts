@@ -77,6 +77,8 @@ G.__M.cancelRun = async (runId: string) => {
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__M.service() }",
+  // FIXTURE MOVED (wave 160 F6): the agent's personal calendar is connected, readable and empty.
+  "@/lib/providers/calendar/personal-calendar": "export async function getBusyViaPersonal(){ return { success: true, busy: [] } }; export async function hasPersonalCalendar(){ return true }; export async function createEventViaPersonal(){ return null }; export async function updateEventViaPersonal(){ return null }; export async function deleteEventViaPersonal(){ return null }; export async function getAvailabilityViaPersonal(){ return null }",
   "@/lib/events/lifecycle-event-core": "export const recordLifecycleEvent = (...a) => globalThis.__M.record(...a)",
   "@/lib/events/dispatcher-registry": "export function getRegisteredEventDispatcher(){ return async () => {} }",
   "@/lib/orchestrator/internal": "export async function orchestrateEvent(){}",
@@ -156,7 +158,10 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
   const m = memSupabase({
     brokerages: [{ id: B1, state: "TX" }, { id: B2, state: "CA" }],
     users: [{ id: U_AGENT, brokerage_id: B1, user_type: "agent", platform_role: null, email: "agent@example.test", first_name: "Ava", last_name: "Agent" }],
-    agents: [{ id: AG_A, user_id: U_AGENT, brokerage_id: B1, team_id: null }],
+    // FIXTURE MOVED (wave 160 F6): a self-booking now needs an active agent, their working hours and a connected, readable
+    // calendar. All-day hours keep this guard's own lead-time cases the only thing that decides.
+    agents: [{ id: AG_A, user_id: U_AGENT, brokerage_id: B1, team_id: null, is_active: true }],
+    home_value_page_configs: [{ agent_id: AG_A, brokerage_id: B1, show_scheduler: true, working_hours: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, start_hour: 0, end_hour: 24 })) }],
     contacts: [
       { id: C_SELLER, brokerage_id: B1, contact_type: "seller", address: "742 Evergreen Ter", city: "Austin", state: "TX", zip_code: "78701", time_zone: "America/Chicago", direct_mail_opt_out: false, opted_out_at: null, first_name: "Sam", last_name: "Seller" },
       { id: C_PROSPECT, brokerage_id: B1, contact_type: null, address: null, city: null, state: null, zip_code: null, time_zone: null, direct_mail_opt_out: false, opted_out_at: null },
@@ -680,7 +685,9 @@ async function sectionJ(chain: any) {
   // F2 — the seller's self-booking door (report page AND portal: app/components/home-value/ListingAppointmentCard.tsx calls it).
   const hv = await quiet(() => load("app/actions/home-value.ts")).catch((e) => ({ __err: String(e) }))
   if ((hv as any).__err) { check("app/actions/home-value.ts loads under the seams", false, (hv as any).__err) } else {
-    fresh({ contacts: [{ id: C_PROSPECT, brokerage_id: B1, contact_type: null, first_name: "Pat", last_name: "Prospect", direct_mail_opt_out: false, opted_out_at: null }] }); G.__M.seat = null
+    fresh({ contacts: [{ id: C_PROSPECT, brokerage_id: B1, contact_type: null, first_name: "Pat", last_name: "Prospect", direct_mail_opt_out: false, opted_out_at: null }],
+      // FIXTURE MOVED (wave 160 F6): the public door books only the agent the contact's home-value request was assigned to.
+      valuation_requests: [{ id: "vr-pat", brokerage_id: B1, contact_id: C_PROSPECT, agent_id: AG_A, property_address: "12 Oak Ln, Austin, TX 78702", submitted_at: daysOut(-1) }] }); G.__M.seat = null
     spend.cma = 0; spend.presentations = 0; installCountedLeaves(chain, spend)
     const book = (d: number) => drive(() => (hv as any).scheduleSellerListingAppointment({ contactId: C_PROSPECT, agentId: AG_A, brokerageId: B1, startAt: daysOut(d), endAt: daysOut(d, 16), propertyAddress: "12 Oak Ln, Austin, TX 78702", contactName: "Pat Prospect" }))
     const soon = await book(3)
@@ -691,6 +698,9 @@ async function sectionJ(chain: any) {
     check("F2 — the seller self-booking door (no listing row): booked with its decision stamped, ONE event, ONE run, ONE CMA, ONE presentation, SEVEN sections, origin seller_self_booking",
       ok2.r?.success === true && T("calendar_events")[0]?.metadata?.lead_time_policy?.door === "seller_self_booking" && T("lifecycle_events").length === 1 && T("workflow_runs").length === 1 && spend.cma === 1 && spend.presentations === 1 && T("presentation_sections").length === 7 && T("lifecycle_events")[0]?.metadata?.seller_prep?.origin === "seller_self_booking" && T("listings").length === 0,
       { r: ok2.r ?? ok2.threw, events: T("lifecycle_events").length, cma: spend.cma, secs: T("presentation_sections").length })
+    fresh({ contacts: [{ id: C_PROSPECT, brokerage_id: B1, contact_type: null, first_name: "Pat", last_name: "Prospect", direct_mail_opt_out: false, opted_out_at: null }] }); G.__M.seat = null
+    const noRequest = await book(9)
+    check("F2 (control, FIXTURE MOVED) — the same booking with no home-value request on file is refused and writes nothing", noRequest.r?.success === false && T("calendar_events").length === 0, noRequest.r)
   }
   chain.setListingApptPrepExecutors(null)
 }

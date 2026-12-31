@@ -250,3 +250,109 @@ export async function enqueueApprovalNotifications(
   }
   return { agentAlerts, managerEscalations, machineReleased }
 }
+
+// ─── HELD SOCIAL ACCOUNTS AND UNASSIGNED LINES (LV-COMMS r5; autonomy loop rules 1-10) ──────────────────────────────────
+// Observe and notify only: nothing here lifts a hold, releases or reassigns a line. Run by the approval-push cron. One notice
+// per (person, thing, stage), each stage ledgered; a read that fails sends nothing.
+export const HELD_ACCOUNT_ESCALATE_HOURS = 48
+const HOLD_STAGES = ["social_hold_reminder", "social_hold_escalation", "social_hold_platform"]
+
+async function noticeOnce(svc: any, n: { brokerageId: string; action: string; type: string; entityType: string; entityId: string; userIds: string[]; title: string; body: string; since?: string; now: Date }): Promise<{ sent: number; error?: string }> {
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  let sent = 0
+  for (const user_id of [...new Set(n.userIds)]) {
+    let q = svc.from("notifications").select("id").eq("user_id", user_id).eq("type", n.type).eq("entity_id", n.entityId)
+    if (n.since) q = q.gte("created_at", n.since)
+    const { data, error } = await q.limit(1).maybeSingle()
+    if (error) return { sent, error: error.message }
+    if (data) continue
+    // Two ticks can both read "not told": the ledger's unique key is the one claim on this person's notice (a failed one retries).
+    const r = await withActionLedger({ brokerageId: n.brokerageId, action: n.action, actor: { type: "system" }, subject: { type: n.entityType, id: n.entityId }, riskClass: "LOW_RISK_WRITE", idempotencyKey: `${n.action}:${n.type}:${n.entityId}:${user_id}:${n.since ?? "once"}`, detail: { stage: n.type } }, async (): Promise<{ sent: number; error?: string }> => {
+      const { error: insertError } = await svc.from("notifications").insert({ user_id, brokerage_id: n.brokerageId, type: n.type, title: n.title, body: n.body, entity_type: n.entityType, entity_id: n.entityId, priority: n.type === HOLD_STAGES[0] ? "medium" : "high", is_read: false, created_at: n.now.toISOString() })
+      return insertError ? { sent: 0, error: insertError.message } : { sent: 1 }
+    }, { settle: (x) => ({ status: x.error ? "failed" : "executed", outcome: x.error ? "notice_failed" : "told", error: x.error ?? null }), replay: (claim) => (claim.kind === "refused" ? { sent: 0, error: `the notice was not ledgered, so it was not sent (${claim.error})` } : { sent: 0 }) }, { client: svc })
+    sent += r.sent
+    if (r.error) return { sent, error: r.error }
+  }
+  return { sent }
+}
+
+/** A revoked seat account: tell the holder and the nearest seat that may lift it; after HELD_ACCOUNT_ESCALATE_HOURS the other
+ *  seats that may; after twice that (or when nobody in the tenant may) platform staff. Closed on lift or holder disconnect. */
+export async function enqueueHeldAccountReminders(brokerageId: string, svc: any, opts: { now?: Date } = {}): Promise<{ sent: number; closed: number; requeued: number; errors: string[] }> {
+  const out = { sent: 0, closed: 0, requeued: 0, errors: [] as string[] }
+  const now = opts.now ?? new Date()
+  const [posting, { TELEPHONE_SUPERVISOR_USER_TYPES }, { seatSupervisionRefusal, authorityRankOf }, { holdsWorkingSeatStatus }, { isPlatformStaffIdentity }] = await Promise.all([
+    import("@/lib/social/coordinated-posting"), import("@/lib/auth/authorize-for-user"), import("@/lib/auth/role-grants"), import("@/lib/kernel/seat-usage"), import("@/lib/auth/resolve-user-role")])
+  const held = await posting.readSocialHolds(svc, brokerageId)
+  if (!held.ok) return { ...out, errors: [held.error] }
+  if (!Object.keys(held.holds).length) return out
+  const accounts = await svc.from("social_media_accounts").select("id, user_id, platform, is_active").eq("brokerage_id", brokerageId)
+  const staffRoster = await svc.from("users").select("id, user_type, status, deleted_at").eq("brokerage_id", brokerageId).in("user_type", [...TELEPHONE_SUPERVISOR_USER_TYPES])
+  if (accounts.error || staffRoster.error) return { ...out, errors: [(accounts.error ?? staffRoster.error).message] }
+  for (const a of (accounts.data ?? []) as Array<{ id: string; user_id: string | null; platform: string; is_active: boolean }>) {
+    const h = a.user_id ? held.holds[posting.socialHoldKey(a.user_id, a.platform)] : undefined
+    if (!h) continue
+    const lifted = !posting.isSocialHeld(h)
+    if (lifted || (h.closed_at && !a.is_active)) {
+      if (lifted && a.is_active) {
+        const back = await posting.requeueHeldPosts(svc, brokerageId, { userId: a.user_id!, platform: a.platform }, { now })
+        out.requeued += back.requeued; if (back.error) out.errors.push(back.error)
+      }
+      const { data, error } = await svc.from("notifications").update({ is_read: true, dismissed_at: now.toISOString() }).eq("brokerage_id", brokerageId).eq("entity_id", a.id).in("type", HOLD_STAGES).is("dismissed_at", null).select("id")
+      if (error) { out.errors.push(error.message); continue }
+      if (data?.length) {
+        out.closed += data.length
+        const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+        await withActionLedger({ brokerageId, action: "social.account.hold_closed", actor: { type: "system" }, subject: { type: "social_media_account", id: a.id }, riskClass: "LOW_RISK_WRITE", detail: { why: lifted ? "lifted" : "disconnected", notices: data.length } }, async () => true, { settle: () => ({ status: "executed", outcome: "closed" }), replay: (claim) => { if (claim.kind === "refused") out.errors.push(`the closed notices were not ledgered (${claim.error})`); return true } }, { client: svc })
+      }
+      continue
+    }
+    // Who may lift it: the one rank rule, nearest first (a larger rank number is nearer the holder).
+    const may: Array<{ id: string; rank: number }> = []
+    for (const u of (staffRoster.data ?? []) as Array<{ id: string; user_type: string; status?: string | null; deleted_at?: string | null }>) {
+      if (!holdsWorkingSeatStatus(u) || u.id === a.user_id) continue
+      if ((await seatSupervisionRefusal(svc, { brokerageId, callerUserId: u.id, callerUserType: u.user_type, targetUserId: a.user_id! })) === null) may.push({ id: u.id, rank: authorityRankOf(u.user_type) })
+    }
+    may.sort((x, y) => y.rank - x.rank)
+    const hours = (now.getTime() - new Date(h.revoked_at).getTime()) / 3_600_000
+    const tell = async (type: string, userIds: string[]) => {
+      const r = await noticeOnce(svc, { brokerageId, action: "social.account.hold_reminder", type, entityType: "social_media_account", entityId: a.id, userIds, since: h.revoked_at, now, title: `A ${a.platform} account is on hold`, body: "A supervisor revoked it. Nothing posts or sends from it until a supervisor who ranks above its holder approves it again, or its holder disconnects it." })
+      out.sent += r.sent; if (r.error) out.errors.push(r.error)
+    }
+    await tell(HOLD_STAGES[0], [a.user_id!, ...may.slice(0, 1).map((m) => m.id)])
+    if (hours >= HELD_ACCOUNT_ESCALATE_HOURS && may.length > 1) await tell(HOLD_STAGES[1], may.slice(1).map((m) => m.id))
+    if (!may.length || hours >= HELD_ACCOUNT_ESCALATE_HOURS * (may.length > 1 ? 2 : 1)) {
+      const platform = await svc.from("users").select("id, user_type, platform_role").not("platform_role", "is", null).limit(20)
+      if (platform.error) { out.errors.push(platform.error.message); continue }
+      await tell(HOLD_STAGES[2], ((platform.data ?? []) as Array<{ id: string; user_type: string; platform_role: string }>).filter((u) => isPlatformStaffIdentity(u.user_type, u.platform_role)).map((u) => u.id))
+    }
+  }
+  return out
+}
+
+/** A released line, or a line still assigned to a departed seat, is put in front of the brokerage's admin once. Never released. */
+export async function enqueueUnassignedLineNotices(brokerageId: string, svc: any, opts: { now?: Date } = {}): Promise<{ sent: number; errors: string[] }> {
+  const out = { sent: 0, errors: [] as string[] }
+  const now = opts.now ?? new Date()
+  const [{ holdsWorkingSeatStatus }, { resolveOrgRecipients }, { BROKERAGE_FINANCE_ADMIN_USER_TYPES }] = await Promise.all([
+    import("@/lib/kernel/seat-usage"), import("@/lib/kernel/org-recipients"), import("@/lib/auth/resolve-user-role")])
+  const lines = await svc.from("tenant_phone_numbers").select("id, phone_number, is_active, agent_user_id").eq("brokerage_id", brokerageId)
+  if (lines.error) return { ...out, errors: [lines.error.message] }
+  const rows = (lines.data ?? []) as Array<{ id: string; phone_number: string | null; is_active: boolean | null; agent_user_id: string | null }>
+  const seatIds = [...new Set(rows.map((l) => l.agent_user_id).filter(Boolean))]
+  const seats = seatIds.length ? await svc.from("users").select("id, status, deleted_at").in("id", seatIds) : { data: [], error: null }
+  if (seats.error) return { ...out, errors: [seats.error.message] }
+  const working = new Set(((seats.data ?? []) as Array<{ id: string; status?: string | null; deleted_at?: string | null }>).filter(holdsWorkingSeatStatus).map((u) => u.id))
+  const gone = rows.filter((l) => l.is_active === false || (l.agent_user_id && !working.has(l.agent_user_id)))
+  if (!gone.length) return out
+  const admins = await resolveOrgRecipients(svc, brokerageId, { roles: [...BROKERAGE_FINANCE_ADMIN_USER_TYPES], limit: 10 })
+  for (const l of gone) {
+    const released = l.is_active === false
+    const r = await noticeOnce(svc, { brokerageId, action: "platform.phone_line.unassigned_notice", type: "phone_line_unassigned", entityType: "tenant_phone_number", entityId: l.id, userIds: admins, now,
+      title: released ? "A phone line was released" : "A departed seat still holds a phone line",
+      body: `${l.phone_number ?? "A line"} ${released ? "is released" : "is assigned to someone who no longer works here"}. Nothing is released or reassigned automatically; decide in Telephone settings.` })
+    out.sent += r.sent; if (r.error) out.errors.push(r.error)
+  }
+  return out
+}

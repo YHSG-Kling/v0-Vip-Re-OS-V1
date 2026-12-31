@@ -228,6 +228,22 @@ export async function POST(req: NextRequest) {
     const inputProps = resolveInputProps(row.input_props)
     const isStill = isStillComposition(composition.duration_frames)
 
+    // OI-W160-13: a carousel slide draws the logo itself, so the logo is verified from our own storage BEFORE anything renders
+    // (lib/branding/logo-readable.ts, never a fetch of the URL). Held, nothing rendered, when there is none or it can't be read.
+    let slideMarker = "" // names the file with the logo it carries, so nothing stamps it again
+    if (row.composition_id === "CarouselSlide") {
+      const logo = (inputProps as { brand?: { logoUrl?: string | null } } | null)?.brand?.logoUrl?.trim() || null
+      const { logoFileReadable, LOGO_UNREADABLE } = await import("@/lib/branding/logo-readable")
+      const why = !logo
+        ? "Add your logo: this carousel is held because no brokerage or team logo is on file. Upload it under Settings, Branding, then run it again."
+        : (await logoFileReadable(logo, row.brokerage_id)) ? null : LOGO_UNREADABLE
+      if (why) {
+        await recordRenderCompleted({ renderId: row.id, compositionId: row.composition_id, status: "failed", errorMessage: why })
+        return NextResponse.json({ skipped: "logo_held", render_id: row.id, detail: why }, { status: 200 })
+      }
+      slideMarker = (await import("@/lib/storage/parse-object-url")).logoMarker(logo!)
+    }
+
     // 2c. CACHE PROBE — before the bundle, before Chromium, before any spend.
     //     Identity is (composition + deploy code revision + geometry + canonical
     //     props) for the frames, plus the finish inputs the coordinator will mux
@@ -318,7 +334,7 @@ export async function POST(req: NextRequest) {
       }
       // Extension + content type come from the ONE decision helper the
       // simulator proves (render-decision.ts), not a literal restated here.
-      const uploaded = { url: await hostRenderedMedia(svc, `compositions/${row.brokerage_id}/${row.composition_id}/${row.id}.${outputExtension(composition.duration_frames)}`, bytes, outputContentType(composition.duration_frames), stillBucket) }
+      const uploaded = { url: await hostRenderedMedia(svc, `compositions/${row.brokerage_id}/${row.composition_id}/${row.id}${slideMarker}.${outputExtension(composition.duration_frames)}`, bytes, outputContentType(composition.duration_frames), stillBucket) }
       await recordRenderCompleted({
         renderId: row.id, compositionId: row.composition_id,
         status: "succeeded", outputUrl: uploaded.url, thumbnailUrl: uploaded.url,

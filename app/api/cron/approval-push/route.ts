@@ -7,7 +7,7 @@ import {
   recordCronFailureAction,
 } from "@/app/actions/cron-kernel"
 import { verifyCronAuth } from "@/lib/cron-auth"
-import { enqueueApprovalNotifications } from "@/lib/intelligence/mobile-approval-queue"
+import { enqueueApprovalNotifications, enqueueHeldAccountReminders, enqueueUnassignedLineNotices } from "@/lib/intelligence/mobile-approval-queue"
 
 /**
  * APPROVAL-PUSH cron (every 2h) — approval latency is the egress's critical path.
@@ -61,6 +61,22 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // LV-COMMS r5: held social accounts (remind, escalate, close) and released / departed-seat lines (surface once).
+    const [settingsRows, lineRows] = await Promise.all([
+      supabase.from("brokerage_settings").select("brokerage_id, settings").limit(5000),
+      supabase.from("tenant_phone_numbers").select("brokerage_id, is_active, agent_user_id").limit(5000),
+    ])
+    if (settingsRows.error || lineRows.error) errors.push(`holds/lines: ${(settingsRows.error ?? lineRows.error)!.message}`)
+    for (const s of (settingsRows.data ?? []) as Array<{ brokerage_id: string; settings: Record<string, unknown> | null }>) {
+      if (!s.settings?.social_supervision) continue
+      const r = await enqueueHeldAccountReminders(s.brokerage_id, supabase)
+      errors.push(...r.errors.map((e) => `${s.brokerage_id}: ${e}`))
+    }
+    for (const brokerageId of new Set(((lineRows.data ?? []) as Array<{ brokerage_id: string | null; is_active: boolean | null; agent_user_id: string | null }>).filter((l) => l.brokerage_id && (l.is_active === false || l.agent_user_id)).map((l) => l.brokerage_id as string))) {
+      const r = await enqueueUnassignedLineNotices(brokerageId, supabase)
+      errors.push(...r.errors.map((e) => `${brokerageId}: ${e}`))
+    }
+
     // WAVE 157 (157R.2, D08 / W157-32): HELD SENDS PAST THEIR REVIEW WINDOW EXPIRE DURABLY — one terminal row each (who: the
     // deterministic rule; when; why: the tenant's window and the hold's age), never a send. The expired hold stays in the approval
     // queue until a person re-drafts or dismisses it (lib/providers/dispatch.ts expireAgedHeldSends). Tenants are those with a hold
@@ -95,9 +111,20 @@ export async function GET(req: NextRequest) {
       errors.push(`held-send expiry sweep: ${e?.message ?? String(e)}`)
     }
 
+    // HELD VOICEMAIL CAMPAIGNS (wave 160 LP1): escalate once, close on a lifted hold or a cancelled campaign. Sends nothing.
+    let held = { open: 0, escalated: 0, closed: 0 }
+    try {
+      const { tickHeldDrops } = await import("@/lib/voicedrop/held-drop-exceptions")
+      const r = await tickHeldDrops(supabase)
+      held = r
+      errors.push(...r.errors)
+    } catch (e: any) {
+      errors.push(`held voicemail campaigns: ${e?.message ?? String(e)}`)
+    }
+
     await recordCronSuccessAction({
       context_id: contextId, records_processed: agentAlerts + managerEscalations + heldExpired,
-      metadata: { agentAlerts, managerEscalations, heldExpired, heldExpiryRemaining: heldRemaining, brokerages: brokerages.length, errors: errors.slice(0, 20) },
+      metadata: { agentAlerts, managerEscalations, heldExpired, heldExpiryRemaining: heldRemaining, brokerages: brokerages.length, heldDropsOpen: held.open, heldDropsEscalated: held.escalated, heldDropsClosed: held.closed, errors: errors.slice(0, 20) },
     }).catch(() => {})
     return NextResponse.json({ ok: true, agentAlerts, managerEscalations, heldExpired, heldExpiryRemaining: heldRemaining, brokerages: brokerages.length, errors: errors.length })
   } catch (e: any) {

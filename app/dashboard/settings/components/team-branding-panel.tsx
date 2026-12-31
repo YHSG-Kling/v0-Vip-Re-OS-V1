@@ -66,6 +66,7 @@ import {
   type TeamBrandOption,
   type TeamSplitType,
 } from "@/app/actions/team-branding"
+import { uploadLogo } from "@/app/actions/onboarding/brand"
 
 /** The brand form's shape — every field a string, because "" is how a user says
  *  "inherit this from the brokerage". */
@@ -227,6 +228,9 @@ function capPreview(capRaw: string, type: TeamSplitType, percent: string, flat: 
   return `At ${USD.format(per)} per closing, an agent reaches this ${USD.format(cap)} cap after ${closings} closing${closings === 1 ? "" : "s"} in their year. After that the team takes nothing more from them until the year resets.`
 }
 
+/** The logo is never saved from this form (upload only). */
+const brandFields = <T extends { logoUrl: string }>({ logoUrl: _uploaded, ...rest }: T) => rest
+
 export function TeamBrandingPanel() {
   const [snap, setSnap] = useState<TeamBrandingSnapshot | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -296,6 +300,16 @@ export function TeamBrandingPanel() {
     () => capPreview(split.capAmount, split.splitType, split.percent, split.flatDollars),
     [split.capAmount, split.splitType, split.percent, split.flatDollars],
   )
+  const onLogoFile = async (file: File | undefined) => {
+    if (!file || !activeId) return
+    const fd = new FormData()
+    fd.append("file", file)
+    fd.append("teamId", activeId)
+    const r = await uploadLogo(fd)
+    if (r.success && r.logoUrl) setForm((f) => ({ ...f, logoUrl: r.logoUrl as string }))
+    else window.alert(r.error ?? "The logo could not be uploaded.")
+  }
+
   const futureTerms = useMemo(() => {
     if (!split.effectiveDate) return false
     return split.effectiveDate > new Date().toISOString().slice(0, 10)
@@ -304,7 +318,7 @@ export function TeamBrandingPanel() {
   function save() {
     if (!activeId) return
     startBrand(async () => {
-      const res = await saveTeamBranding({ teamId: activeId, ...form })
+      const res = await saveTeamBranding({ teamId: activeId, ...brandFields(form) })
       if (!res.success) {
         toast.error(res.error ?? "Could not save your team's brand.")
         return
@@ -537,18 +551,16 @@ export function TeamBrandingPanel() {
 
           {/* ── The fields ─────────────────────────────────────────────────── */}
           <div className="space-y-2">
-            <Label htmlFor="team-logo-url">Team logo URL</Label>
+            <Label htmlFor="team-logo-file">Team logo (PNG, SVG or JPEG)</Label>
             <Input
-              id="team-logo-url"
-              type="url"
-              inputMode="url"
-              placeholder="https://cdn.example.com/team-logo.png"
-              value={form.logoUrl}
-              onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
+              id="team-logo-file"
+              type="file"
+              accept="image/png,image/svg+xml,image/jpeg"
+              onChange={(e) => onLogoFile(e.target.files?.[0])}
               disabled={brandPending}
             />
             <InheritNote value={cascade?.inherited.logoUrl ?? null} from="the brokerage" />
-            {form.logoUrl.trim() && (
+            {form.logoUrl && (
               <div className="pt-1">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img

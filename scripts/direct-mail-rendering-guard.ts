@@ -1,3 +1,4 @@
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/direct-mail-rendering-guard.ts — test:direct-mail-rendering (wave 151, lane 151H).
  *
@@ -397,10 +398,12 @@ async function main() {
     check("no code → region blank (not_requested); a typed URL → NOT printed (only registered codes print); a paused code → blank; the notecard → no region", outcomes.map((o) => (o.print ? "print" : o.reason)).join() === "not_requested,not_a_registered_code,code_not_active,layout_has_no_region")
     check("AN UNCONFIGURED OR UNUSABLE CODE BLOCKS ONLY THE REGION, NEVER THE MAILING — every 'no' says the piece still mails", outcomes.every((o) => !o.print && /mails/.test(o.note)))
 
-    const brand = { displayName: "The Alder Team", brokerageName: "Alder Realty LLC", visual: { primaryColor: "#0F172A", accentColor: "#F59E0B" }, display: { websiteWordmark: "alderhomes.example", phone: "404-555-0100", licenseLine: "GA License # 123456" }, fairHousing: { longDisclosure: "Alder Realty LLC is committed to the Fair Housing Act." } }
+    const brand = { displayName: "The Alder Team", brokerageName: "Alder Realty LLC", visual: { primaryColor: "#0F172A", accentColor: "#F59E0B", logoUrl: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }, display: { websiteWordmark: "alderhomes.example", phone: "404-555-0100", licenseLine: "GA License # 123456" }, fairHousing: { longDisclosure: "Alder Realty LLC is committed to the Fair Housing Act." } }
     const seams = { resolveBrand: (async () => brand) as never, draftCopy: (async () => ({ ok: true, copy: { greeting: "Hi {{first_name}},", body: "Spring is a good time to look at what your home is worth.\n\nI ran the numbers for your street.", signoff: "Warmly," }, complianceEventId: null })) as never }
     const letterArgs = (over: Record<string, unknown>) => ({ brokerageId: "tenant-a", copyCtx: { brokerageId: "tenant-a", teamId: null, agentUserId: null } as never, recipientFirstName: "Jordan", recipientLastName: "Lee", recipientStreet: "9 Elm St", recipientCityState: "Atlanta, GA", recipientZip: "30303", agentName: "Maya Chen", agentTitle: null, ...over })
     const withQr = await renderLetterHtml(letterArgs({ qrScanUrl: scanA }), seams)
+    const bareLetter = await renderLetterHtml(letterArgs({ qrScanUrl: scanA }), { ...(seams as object), resolveBrand: (async () => ({ ...brand, visual: { ...brand.visual, logoUrl: null } })) as never } as never)
+    check("OI-W160-13 control — the same letter with no logo on file is held", !bareLetter.ok && /add your logo/.test(String(bareLetter.error)))
     const noteQr = await renderLetterHtml(letterArgs({ qrScanUrl: scanA, noteStyle: "handwriting_style" }), seams)
     const plain = await renderLetterHtml(letterArgs({}), seams)
     const raw = await renderLetterHtml(letterArgs({ qrScanUrl: "https://alderhomes.example/listing/12" }), seams)

@@ -68,7 +68,18 @@ export default async function HomeValuePageBuilderPage() {
 
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? ""
 
+  // The owner's calendar rule (OI-W160-5): the estimate page stays live, and the agent is told plainly no times are offered.
+  const { homeValueCalendarGate } = await import("@/lib/home-value/calendar-gate")
+  const calendar = await homeValueCalendarGate(service, { brokerageId: agentRow.brokerage_id, agentId: agentRow.id })
+
   return (
+    <>
+      {!calendar.ok && (
+        <p role="alert" className="mx-8 mt-6 rounded-md border border-destructive/40 p-3 text-sm">
+          Reconnect your calendar, or connect one — homeowners are not being offered times.{" "}
+          <a href="/settings/connections" className="underline">Open Settings → Connections</a>
+        </p>
+      )}
     <HomeValuePageBuilderClient
       agentId={agentRow.id}
       userId={user.id}
@@ -79,5 +90,6 @@ export default async function HomeValuePageBuilderPage() {
       newRequests={newRequests}
       convertedRequests={convertedRequests}
     />
+    </>
   )
 }

@@ -468,15 +468,6 @@ export function TemplateBuilder() {
               </TabsContent>
 
               <TabsContent value="branding" className="space-y-4">
-                <div>
-                  <Label htmlFor="logo-url">Logo URL</Label>
-                  <Input
-                    id="logo-url"
-                    placeholder="https://example.com/logo.png"
-                    value={formData.logoUrl}
-                    onChange={e => setFormData({ ...formData, logoUrl: e.target.value })}
-                  />
-                </div>
 
                 <div className="grid grid-cols-3 gap-4">
                   <div>
@@ -767,15 +758,6 @@ export function TemplateBuilder() {
             </TabsContent>
 
             <TabsContent value="branding" className="space-y-4">
-              <div>
-                <Label htmlFor="edit-logo-url">Logo URL</Label>
-                <Input
-                  id="edit-logo-url"
-                  placeholder="https://example.com/logo.png"
-                  value={editForm.logoUrl}
-                  onChange={e => setEditForm({ ...editForm, logoUrl: e.target.value })}
-                />
-              </div>
 
               <div className="grid grid-cols-3 gap-4">
                 <div>

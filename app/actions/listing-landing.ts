@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
+import { captureAttributionFields } from "@/lib/lead-magnets/attribution"
 import { captureConsentedContact, consentGrantsFromComponent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
 import { tenantScope, applyTenantScope } from "@/lib/kernel/tenant-scope"
 import { publicShowingRefusal, publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
@@ -618,7 +619,7 @@ export async function getListingConsentBrand(listingId: string): Promise<{ brand
  * service box must be ticked, and a phone number is kept only when a phone box was ticked. The inquiry row is then written on the
  * server, pinned to the listing's tenant and linked to the contact.
  */
-export async function submitListingInquiry(input: { listingId: string; name: string; email: string; phone?: string | null; message?: string | null; consent: unknown }): Promise<{ success: boolean; error?: string }> {
+export async function submitListingInquiry(input: { listingId: string; name: string; email: string; phone?: string | null; message?: string | null; consent: unknown; pageQuery?: string | null }): Promise<{ success: boolean; error?: string }> {
   const svc = createServiceClient()
   const email = String(input.email ?? "").trim()
   const name = String(input.name ?? "").trim()
@@ -651,6 +652,7 @@ export async function submitListingInquiry(input: { listingId: string; name: str
     brokerageId: listing.brokerage_id,
     ownerAgentId: listing.agent_id ?? null,
     source: "listing_landing_page",
+    ...captureAttributionFields(String(input.pageQuery ?? "").slice(0, 2000)),
     first_name: first,
     last_name: rest.join(" ") || null,
     email,
@@ -831,6 +833,12 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
         source: "listing_landing_page",
       },
     })
+  }
+
+  // F7: a request on a listing nobody holds reaches the lead desk, not nobody.
+  if (listing?.brokerage_id && !listing.agent_id) {
+    const { notifyLeadDesk } = await import("@/lib/notifications/brokerage-admins")
+    await notifyLeadDesk(supabase as any, listing.brokerage_id, { type: "showing.request.listing", title: "Showing request on a listing with no agent", body: "A visitor asked to see a listing that has no agent assigned.", entityType: "listing", entityId: input.listingId })
   }
 
   // 6. Get agent name for confirmation message

@@ -114,6 +114,17 @@ interface SocialDashboardClientProps {
   approverLine?: string | null
 }
 
+/** social_posts.post_brief is TEXT: the state advisories travel as JSON inside it (a plain prompt has none). */
+function briefAdvisories(brief: unknown): string[] {
+  let value = brief
+  if (typeof value === "string") {
+    if (!value.startsWith("{")) return []
+    try { value = JSON.parse(value) } catch { return [] }
+  }
+  const list = (value as { state_advisories?: unknown } | null)?.state_advisories
+  return Array.isArray(list) ? list.map(String) : []
+}
+
 // ── Main Component ────────────────────────────────────────────────────────────
 
 export function SocialDashboardClient({
@@ -772,6 +783,9 @@ export function SocialDashboardClient({
 
                           {/* Content */}
                           <p className="text-sm text-foreground line-clamp-3 mb-2">{post.content}</p>
+                          {briefAdvisories(post.post_brief).length > 0 && (
+                            <p className="text-xs text-amber-700 mb-2">{briefAdvisories(post.post_brief).join("; ")}</p>
+                          )}
                           {/* Turn the post into a video — merged from the legacy Social Planner (lane 85E). */}
                           {post.content && (
                             <VideoGenerationButtons script={post.content} title={`Social Post - ${post.platform}`} size="sm" className="mb-2" />

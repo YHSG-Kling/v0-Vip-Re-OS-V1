@@ -68,12 +68,13 @@ interface VideoRouteSpec {
 export const VIDEO_VARIANT_ROUTES: Readonly<Record<string, VideoRouteSpec>> = Object.freeze({
   tiktok: { route: "api_publish", format: "tiktok", oauthProvider: "tiktok", requiredScope: "video.publish", why: "publishToTikTok pulls the approved video from its hosted URL (PULL_FROM_URL)" },
   youtube: { route: "api_publish", format: "youtube_shorts", oauthProvider: "youtube", requiredScope: "https://www.googleapis.com/auth/youtube.upload", why: "publishToYouTube uploads the approved file (resumable upload) with an explicit privacy" },
-  instagram: { route: "export_handoff", format: "instagram_reels", oauthProvider: "meta", requiredScope: "instagram_content_publish", why: "publishToInstagram posts an IMAGE container (image_url) — there is no Reels upload in this repo, so the approved video is handed off for a person to post" },
+  instagram: { route: "export_handoff", format: "instagram_reels", oauthProvider: "meta", requiredScope: "instagram_content_publish", why: "repurposed drafts hand the approved video to a person to post; a video a person puts on an Instagram post publishes as a reel (lib/social/publisher.ts publishToInstagram)" },
 })
 
-/** Platforms whose publisher here takes ONLY one media kind (lib/social/publisher.ts: TikTok / YouTube pull a video; Instagram /
- *  Pinterest post an image URL). A post of the wrong kind — or of no media at all — is refused before any provider call. */
-const API_MEDIA_KIND: Readonly<Record<string, Exclude<MediaKind, "unknown">>> = Object.freeze({ tiktok: "video", youtube: "video", instagram: "image", pinterest: "image" })
+/** Platforms whose publisher here takes ONLY one media kind (lib/social/publisher.ts: TikTok / YouTube pull a video; Pinterest
+ *  posts an image URL). A post of the wrong kind — or of no media at all — is refused before any provider call. Instagram left
+ *  this table in wave 160 (lane PUB): its publisher posts photos, reels and carousels. */
+const API_MEDIA_KIND: Readonly<Record<string, Exclude<MediaKind, "unknown">>> = Object.freeze({ tiktok: "video", youtube: "video", pinterest: "image" })
 
 export interface ConnectedAccountFacts {
   isActive: boolean
@@ -141,12 +142,13 @@ export function decidePlatformVariant(i: { platform: string; account: ConnectedA
  */
 export function mediaEgressVerdict(platform: string, mediaUrls: readonly string[] | null | undefined): { ok: true } | { ok: false; reason: string } {
   const p = String(platform ?? "").toLowerCase()
+  const urls = (mediaUrls ?? []).filter((u) => String(u ?? "").trim())
+  if (p === "instagram" && !urls.length) return { ok: false, reason: "instagram needs a photo or a video — a text post is never presented as a photo post" }
   const want = API_MEDIA_KIND[p]
   if (!want) return { ok: true }
-  const urls = (mediaUrls ?? []).filter((u) => String(u ?? "").trim())
   if (!urls.length) return { ok: false, reason: `${p} needs ${want === "video" ? "a rendered video" : "an image"} — a text post is never presented as ${want === "video" ? "a video" : "a pin / photo post"}` }
   const wrong = urls.find((u) => { const k = classifyMediaUrl(u); return k !== "unknown" && k !== want })
-  if (wrong) return { ok: false, reason: want === "image" && VIDEO_VARIANT_ROUTES[p]?.route === "export_handoff" ? `${p}'s publisher here posts images only — the approved video is an export / handoff, never published by API` : `${p}'s publisher here carries ${want === "video" ? "video" : "images"}, and this post carries ${want === "video" ? "an image" : "a video"}` }
+  if (wrong) return { ok: false, reason: `${p}'s publisher here carries ${want === "video" ? "video" : "images"}, and this post carries ${want === "video" ? "an image" : "a video"}` }
   return { ok: true }
 }
 
@@ -651,6 +653,9 @@ export const NON_VIDEO_ARTIFACT_KINDS = ["image", "pdf", "carousel"] as const
 export type NonVideoArtifactKind = (typeof NON_VIDEO_ARTIFACT_KINDS)[number]
 /** The platforms' carousel bounds (Instagram and LinkedIn both take 2–10 cards of one ratio). */
 export const SOCIAL_CAROUSEL_SLIDES = { min: 2, max: 10 } as const
+/** https://developers.facebook.com/documentation/instagram-platform/content-publishing — a carousel holds up to 20 images,
+ *  videos or both, all cropped to the FIRST item's aspect ratio. (Read 2026-12-30.) */
+export const INSTAGRAM_CAROUSEL_MAX = 20
 /** The longest caption the strictest common platform takes (Instagram, 2,200 characters). */
 export const SOCIAL_CAPTION_MAX = 2200
 

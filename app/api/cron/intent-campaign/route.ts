@@ -6,6 +6,7 @@ import {
 import { verifyCronAuth } from "@/lib/cron-auth"
 import { runIntentCampaign, runTerritoryIntelligencePhase } from "@/lib/kernel/intent-campaign"
 import { activeSubscriberBrokerageIds } from "@/lib/lead-pipeline/subscription-gate"
+import { sweepConnectedIdxActivity } from "@/lib/intent/external-activity"
 import { collectError } from "@/lib/errors/collect-error"
 
 export async function GET(req: NextRequest) {
@@ -32,6 +33,12 @@ export async function GET(req: NextRequest) {
     if (activeRows.length === 0) {
       await recordCronSuccessAction({ context_id: contextId, records_processed: 0, metadata: { no_op_reason: "no_active_subscribers" } }).catch(() => {})
       return NextResponse.json({ ok: true, no_op_reason: "no_active_subscribers" })
+    }
+    // F7 (wave 160): the DAILY phase of this same job — connected-IDX saved listings (lib/intent/external-activity.ts).
+    if (req.nextUrl.searchParams.get("phase") === "idx-activity") {
+      const idx = await sweepConnectedIdxActivity(supabase, activeRows.map((b) => b.id))
+      await recordCronSuccessAction({ context_id: contextId, records_processed: idx.polled, metadata: { ...idx } }).catch(() => {})
+      return NextResponse.json({ ok: true, ...idx })
     }
     for (const b of activeRows) {
       try {

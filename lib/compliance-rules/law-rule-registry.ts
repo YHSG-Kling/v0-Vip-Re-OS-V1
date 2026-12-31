@@ -21,6 +21,31 @@
 // farm territories and its agents' license states (lib/kernel/law-rule-healing.ts loads them). The
 // only literal is the FEDERAL marker.
 
+// CALLING RULES (wave 160 LP1): a `communications` rule may carry `callingRule` (window, Sunday window, calls per 24 hours).
+// The federal floor is FEDERAL_CALLING_FLOOR; the state rows are SEED DATA (./state-calling-rules.json, each with its primary
+// citation, effective date and last-verified date), so this module still names no state.
+import STATE_CALLING_SEED from "./state-calling-rules.json"
+import STATE_ZONE_SEED from "./state-zones.json"
+
+interface StateZones { also: string[]; byZip?: { stateZip: string; straddling: string[]; other: string; where: Array<{ zip: string; zone: string }> } }
+
+/** PURE: every zone a person verified in `state` can be in. A split state answers all of its zones (`primary` first) unless
+ *  the data names the zone of that ZIP code; a straddling or unreadable ZIP answers all of them, so the stricter window holds. */
+export function zonesForState(state: string, primary: string, zip?: string | null): string[] {
+  const row = (STATE_ZONE_SEED as Record<string, StateZones>)[state]
+  const all = [primary, ...(row?.also ?? [])]
+  const z = String(zip ?? "").trim().slice(0, 5)
+  const by = row?.byZip
+  if (!by || !new RegExp(by.stateZip).test(z) || by.straddling.includes(z)) return all
+  return [by.where.find((w) => new RegExp(w.zip).test(z))?.zone ?? by.other]
+}
+// STATE ADVERTISING REQUIREMENTS (wave 160 LV-COMMS): team-name and name-placement rules are SEED DATA
+// (./state-advertising-rules.json, each with its citation, effective date and last-verified date), so this module still names no
+// state. A caller asks advertisingRulesFor(states) and applies `requirement`; a state with no row is "no state rule on file",
+// never "allowed".
+import STATE_ADVERTISING_SEED from "./state-advertising-rules.json"
+import { US_STATES } from "../constants/us-states"
+
 export const LAW_RULE_SCOPES = ["advertising", "communications", "disclosures", "agency", "wire_fraud", "privacy", "licensing"] as const
 type LawRuleScope = (typeof LAW_RULE_SCOPES)[number]
 
@@ -37,6 +62,24 @@ const LAW_RULE_PROVENANCE = ["seed", "law_rule_healing", "compliance_officer"] a
 type LawRuleProvenance = (typeof LAW_RULE_PROVENANCE)[number]
 
 interface LawRuleCitation { title: string; url: string }
+
+export interface CallingHours { startHour: number; endHour: number }
+export interface CallingRule extends CallingHours {
+  /** A different Sunday window; null = the same every day. */
+  sunday: CallingHours | null
+  /** Calls to one person in 24 hours; null = the rule states no cap. */
+  maxCallsPer24h: number | null
+}
+
+/** What a seeded advertising row asks of the caller. */
+export interface AdvertisingRequirement {
+  /** Words or phrases a team or group name may not contain (whole words, any case). */
+  bannedTeamNameWords?: string[]
+  /** A team name must end with one of these words. */
+  teamNameEndsWith?: string[]
+  /** The brokerage firm name sits beside the point of contact information. */
+  brokerageNameBesideContact?: boolean
+}
 
 export interface LawRule {
   key: string
@@ -57,6 +100,10 @@ export interface LawRule {
   /** state_protected_classes.id for a row rule. */
   rowId?: string
   provenance: LawRuleProvenance
+  callingRule?: CallingRule
+  requirement?: AdvertisingRequirement
+  /** For a seeded row: how the primary text was checked, else "unverified — counsel to confirm" (enforced either way). */
+  verification?: string
   /** The research evidence an auto-enabled / approved row carries (query, excerpt, resolution) — shown to the reviewer. */
   evidence?: Record<string, unknown> | null
 }
@@ -70,11 +117,48 @@ export const LAW_RULE_STALE_DAYS = 365
  * consumer financial privacy; agency and licensing are STATE law (a federal gap there is not a gap).
  */
 const FEDERAL_EXPECTED_SCOPES: readonly LawRuleScope[] = ["advertising", "communications", "disclosures", "wire_fraud", "privacy"]
-const STATE_EXPECTED_SCOPES: readonly LawRuleScope[] = ["advertising", "licensing", "agency", "disclosures"]
+const STATE_EXPECTED_SCOPES: readonly LawRuleScope[] = ["advertising", "licensing", "agency", "disclosures", "communications", "privacy", "wire_fraud"]
 
 const USC = (title: number, section: string) => `https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title${title}-section${section}&num=0&edition=prelim`
 
 /** The federal gates the OS already enforces in code — each names its file and its primary citations. */
+/** 47 CFR 64.1200(c)(1): no earlier than 8am, no later than 9pm, at the called party's location. */
+export const FEDERAL_CALLING_FLOOR: CallingRule = Object.freeze({ startHour: 8, endHour: 21, sunday: null, maxCallsPer24h: null })
+
+/** The seeded state calling rows, in the registry's one shape. */
+export const STATE_CALLING_RULES: readonly LawRule[] = Object.freeze(STATE_CALLING_SEED.map((r): LawRule => ({
+  ...r, key: `${r.jurisdiction.toLowerCase()}.communications.calling_hours`, scope: "communications", strictness: "prohibits",
+  enforcement: "enforce", source: "code", file: "lib/communication/call-compliance.ts", active: true, provenance: "seed",
+})))
+
+export interface CallingLimits extends CallingHours {
+  sunday: CallingHours
+  maxCallsPer24h: number | null
+  /** The state rows applied. */
+  ruleKeys: string[]
+  /** Jurisdictions asked about that have no row: the federal floor applied, which is NOT a finding that state law allows it. */
+  noStateRuleOnFile: string[]
+}
+
+/**
+ * PURE: the STRICTEST of the federal floor and the rows of `states`. An EMPTY list means the state could not be established
+ * from anything: every row on file applies (fail closed).
+ */
+export function callingLimitsFor(states: ReadonlyArray<string | null | undefined>): CallingLimits {
+  const asked = [...new Set(states.map((s) => String(s ?? "").trim().toUpperCase()).filter((s) => /^[A-Z]{2}$/.test(s) && s !== FEDERAL_JURISDICTION))].sort()
+  const rows = STATE_CALLING_RULES.filter((r) => r.active && (asked.length === 0 || asked.includes(r.jurisdiction)))
+  const rules = [FEDERAL_CALLING_FLOOR, ...rows.map((r) => r.callingRule!)]
+  const caps = rules.map((r) => r.maxCallsPer24h).filter((n): n is number => n !== null)
+  return {
+    startHour: Math.max(...rules.map((r) => r.startHour)),
+    endHour: Math.min(...rules.map((r) => r.endHour)),
+    sunday: { startHour: Math.max(...rules.map((r) => (r.sunday ?? r).startHour)), endHour: Math.min(...rules.map((r) => (r.sunday ?? r).endHour)) },
+    maxCallsPer24h: caps.length ? Math.min(...caps) : null,
+    ruleKeys: rows.map((r) => r.key),
+    noStateRuleOnFile: asked.filter((s) => !rows.some((r) => r.jurisdiction === s)),
+  }
+}
+
 export const CODE_LAW_RULES: readonly LawRule[] = Object.freeze([
   code("federal.fair_housing.advertising", "advertising", "Fair Housing Act — discriminatory advertising", "prohibits", "lib/compliance-rules/fair-housing-patterns.ts", "1968-04-11", [
     { title: "42 U.S.C. §3604(c)", url: USC(42, "3604") },
@@ -111,6 +195,48 @@ export const CODE_LAW_RULES: readonly LawRule[] = Object.freeze([
 
 function code(key: string, scope: LawRuleScope, title: string, strictness: LawRuleStrictness, file: string, effectiveDate: string | null, citations: LawRuleCitation[]): LawRule {
   return { key, jurisdiction: FEDERAL_JURISDICTION, scope, title, citations, effectiveDate, lastVerifiedAt: null, strictness, enforcement: "enforce", source: "code", file, active: true, provenance: "seed" }
+}
+
+/** The seeded state advertising rows, in the registry's one shape. */
+export const STATE_ADVERTISING_RULES: readonly LawRule[] = Object.freeze(STATE_ADVERTISING_SEED.map(({ name, ...r }): LawRule => ({
+  ...r, key: `${r.jurisdiction.toLowerCase()}.advertising.${name}`, scope: "advertising", strictness: "requires",
+  enforcement: "enforce", source: "code", file: "lib/compliance-rules/law-rule-registry.ts", active: true, provenance: "seed",
+})))
+
+const NO_STATE_RULE_ON_FILE = "no state rule on file"
+
+/** PURE: "TX" for "TX", "tx" or "Texas"; null when it is not a state we know. */
+function stateCodeOf(value: string | null | undefined): string | null {
+  const v = String(value ?? "").trim().toLowerCase()
+  return US_STATES.find((s) => s.code.toLowerCase() === v || s.name.toLowerCase() === v)?.code ?? null
+}
+
+/** PURE: the advertising rows of the states asked about, and the states (or the lack of one) that no row covers. */
+export function advertisingRulesFor(states: ReadonlyArray<string | null | undefined>, kind: keyof AdvertisingRequirement): { rules: LawRule[]; advisory: string | null } {
+  const asked = [...new Set(states.map(stateCodeOf).filter((s): s is string => !!s))].sort()
+  const rules = buildLawRuleRegistry([]).filter((r) => r.active && r.requirement?.[kind] !== undefined && asked.includes(r.jurisdiction))
+  const uncovered = asked.filter((s) => !rules.some((r) => r.jurisdiction === s))
+  const advisory = asked.length === 0 ? `${NO_STATE_RULE_ON_FILE}: no state is on record` : uncovered.length ? `${NO_STATE_RULE_ON_FILE} for ${uncovered.join(", ")}` : null
+  return { rules, advisory }
+}
+
+const asWord = (w: string) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu")
+
+/** PURE: what the rows of `states` say about a team name. `problem` refuses it; `advisory` names what was not checked. */
+export function checkTeamName(name: string, states: ReadonlyArray<string | null | undefined>): { problem: string | null; advisory: string | null; ruleKeys: string[] } {
+  const { rules, advisory } = advertisingRulesFor(states, "bannedTeamNameWords")
+  // "L.L.C." and "Inc." read as the words they abbreviate.
+  const plain = name.replace(/\b(?:\p{L}\.){2,}/gu, (m) => m.replace(/\./g, ""))
+  const problems = rules.flatMap((r) => {
+    const word = r.requirement!.bannedTeamNameWords!.find((w) => asWord(w).test(plain))
+    const ends = r.requirement!.teamNameEndsWith
+    const where = `${r.citations[0].title}`
+    return [
+      ...(word ? [`a team name may not contain "${word}" (${where})`] : []),
+      ...(ends && !new RegExp(`\\b(?:${ends.join("|")})\\W*$`, "i").test(plain) ? [`a team name must end with ${ends.map((e) => `"${e}"`).join(" or ")} (${where})`] : []),
+    ]
+  })
+  return { problem: problems.length ? [...new Set(problems)].join("; ") : null, advisory, ruleKeys: rules.map((r) => r.key) }
 }
 
 /** A state_protected_classes row as read with select("*") — the m744 columns are optional until applied. */
@@ -175,7 +301,7 @@ function lawRuleKey(jurisdiction: string, scope: LawRuleScope, name: string): st
  */
 export function buildLawRuleRegistry(rows: readonly StateRuleRow[], verifiedAt: Readonly<Record<string, string>> = {}): LawRule[] {
   const later = (a: string | null, b: string | undefined) => (!b ? a : !a ? b : (Date.parse(b) > Date.parse(a) ? b : a))
-  return [...CODE_LAW_RULES.map((r) => ({ ...r })), ...rows.map(projectStateRuleRow)].map((r) => ({ ...r, lastVerifiedAt: later(r.lastVerifiedAt, verifiedAt[r.key]) }))
+  return [...CODE_LAW_RULES.map((r) => ({ ...r })), ...STATE_CALLING_RULES.map((r) => ({ ...r })), ...STATE_ADVERTISING_RULES.map((r) => ({ ...r })), ...rows.map(projectStateRuleRow)].map((r) => ({ ...r, lastVerifiedAt: later(r.lastVerifiedAt, verifiedAt[r.key]) }))
 }
 
 /**
@@ -198,6 +324,8 @@ export interface LawRuleFinding {
   /** The stale rule (absent for a missing scope). */
   ruleKey?: string
   why: string
+  /** A missing scope that already holds an UNVERIFIED draft row (with a human) — still missing, researched last. */
+  pending?: boolean
 }
 
 /** PURE — per tenant jurisdiction: expected scopes with no active rule (missing) and active rules past LAW_RULE_STALE_DAYS (stale). */
@@ -208,7 +336,12 @@ export function detectLawRuleGaps(registry: readonly LawRule[], jurisdictions: r
     const mine = registry.filter((r) => r.jurisdiction === j && r.active)
     const expected = j === FEDERAL_JURISDICTION ? FEDERAL_EXPECTED_SCOPES : STATE_EXPECTED_SCOPES
     for (const scope of expected) {
-      if (!mine.some((r) => r.scope === scope)) out.push({ kind: "missing", jurisdiction: j, scope, why: `no active ${scope} rule for ${j}` })
+      // A calling-hours row states one window and a requirement row (a team name, a name placement) is narrow: neither is the
+      // state's law for the scope (text and email consent stay a gap, and the healing research still runs).
+      if (mine.some((r) => r.scope === scope && !r.callingRule && !r.requirement)) continue
+      // An unverified draft row is inactive: it never reads as covered.
+      const pending = registry.some((r) => r.jurisdiction === j && r.scope === scope && r.evidence?.status === "unverified")
+      out.push({ kind: "missing", jurisdiction: j, scope, why: `no active ${scope} rule for ${j}${pending ? " (an unverified draft is on file)" : ""}`, ...(pending ? { pending: true } : {}) })
     }
     for (const r of mine) {
       const at = r.lastVerifiedAt ? Date.parse(r.lastVerifiedAt) : NaN
@@ -271,12 +404,21 @@ export interface LawRuleDraft {
   /** The rule the draft verifies / loosens (stale findings). */
   targetKey?: string
   targetRowId?: string
+  /** True when a primary hit IS one of a code gate's own citations (the gate's source was found). */
+  citationMatch?: boolean
   evidence: string
 }
 
 interface ResearchHit { title: string | null; url: string | null; snippet: string | null }
 
-const LOOSENING = /\b(repeal(?:ed|s)?|rescind(?:ed|s)?|no longer (?:required|applies|apply)|exempt(?:ion|ed|s)?|vacated|struck down|enjoined|sunset(?:ted)?|withdrawn)\b/
+// "exempt" counts only where the text says something is BEING exempted (a repeal context). The bare word is ordinary
+// statute wording ("tax-exempt nonprofit", 47 CFR 64.1200) and made the federal TCPA gate read as loosened forever.
+const LOOSENING = /\b(repeal(?:ed|s)?|rescind(?:ed|s)?|no longer (?:required|applies|apply)|(?:now|newly|hereby) exempt(?:ed|s)?|amended to exempt|vacated|struck down|enjoined|sunset(?:ted)?|withdrawn)\b/
+
+/** PURE — host + path (+ the uscode section request) of a citation, for "is this the rule's own source". */
+function citationId(url: string): string {
+  try { const u = new URL(url); return `${u.hostname}${u.pathname.replace(/\/+$/, "")}|${u.searchParams.get("req") ?? ""}`.toLowerCase() } catch { return "" }
+}
 const MONEY = /\b(wire|escrow|earnest money|disburs\w*|payment|funds?|trust account)\b/
 const DATE = /\b(?:effective|takes effect|in effect)[^.]{0,40}?(\d{4}-\d{2}-\d{2}|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},\s+\d{4})/
 
@@ -315,7 +457,9 @@ export function draftLawRule(finding: LawRuleFinding, hits: readonly ResearchHit
   if (finding.kind === "stale") {
     const target = registry.find((r) => r.key === finding.ruleKey)
     const change: LawRuleChange = LOOSENING.test(text) ? "loosen" : "verify"
-    return { ok: true, drafts: [{ key: finding.ruleKey ?? lawRuleKey(finding.jurisdiction, finding.scope, "rule"), jurisdiction: finding.jurisdiction, scope: finding.scope, name: target?.title ?? finding.ruleKey ?? "rule", change, patterns: [], citations, effectiveDate, executable: target?.source === "state_protected_classes", touchesMoney, targetKey: finding.ruleKey, targetRowId: target?.rowId, evidence }] }
+    const own = new Set(target?.source === "code" ? target.citations.map((c) => citationId(c.url)) : [])
+    const citationMatch = primary.some((h) => own.has(citationId(String(h.url))))
+    return { ok: true, drafts: [{ citationMatch, key: finding.ruleKey ?? lawRuleKey(finding.jurisdiction, finding.scope, "rule"), jurisdiction: finding.jurisdiction, scope: finding.scope, name: target?.title ?? finding.ruleKey ?? "rule", change, patterns: [], citations, effectiveDate, executable: target?.source === "state_protected_classes", touchesMoney, targetKey: finding.ruleKey, targetRowId: target?.rowId, evidence }] }
   }
   if (finding.scope === "advertising" && finding.jurisdiction !== FEDERAL_JURISDICTION) {
     const have = new Set(registry.filter((r) => r.jurisdiction === finding.jurisdiction && r.scope === "advertising").map((r) => r.title.toLowerCase()))
@@ -323,7 +467,8 @@ export function draftLawRule(finding: LawRuleFinding, hits: readonly ResearchHit
     if (terms.length === 0) return { ok: false, reason: "nothing_found", why: "the primary text names no protected class this jurisdiction lacks" }
     return { ok: true, drafts: terms.map((t) => ({ key: lawRuleKey(finding.jurisdiction, "advertising", t), jurisdiction: finding.jurisdiction, scope: "advertising" as const, name: t, change: "add" as const, patterns: [], citations, effectiveDate, executable: true, touchesMoney: false, evidence })) }
   }
-  const name = citations[0].title || finding.scope
+  // The scope is part of the name: one statute page can ground two scopes, and (state, name) is unique on the table.
+  const name = `${citations[0].title || finding.scope} (${finding.scope})`
   return { ok: true, drafts: [{ key: lawRuleKey(finding.jurisdiction, finding.scope, name), jurisdiction: finding.jurisdiction, scope: finding.scope, name, change: "add", patterns: [], citations, effectiveDate, executable: false, touchesMoney, evidence }] }
 }
 
@@ -343,6 +488,8 @@ export type LawRuleResolution =
 export function resolveLawRuleDraft(draft: LawRuleDraft, registry: readonly LawRule[]): LawRuleResolution {
   if (draft.citations.length === 0 || !draft.citations.every((c) => isPrimarySourceUrl(c.url))) return { route: "refused", direction: "ambiguous", why: "uncited — every drafted rule cites a primary source" }
   if (draft.change === "loosen") return { route: "compliance_officer", direction: "looser", why: "the primary source reads as a repeal / exemption — a compliance boundary is never relaxed without a human" }
+  // A code gate whose own cited source was found again, with no repeal wording, is verified — verifying moves no money.
+  if (draft.change === "verify" && draft.citationMatch) return { route: "verify", direction: "verification", why: "the gate's own cited source still states the rule — verification recorded" }
   if (draft.touchesMoney) return { route: "compliance_officer", direction: "ambiguous", why: "the rule touches a money movement (wire / escrow / payment) — financial actions are a human's call" }
   if (draft.change === "verify") return { route: "verify", direction: "verification", why: "the primary source still states the rule — verification recorded" }
   const exists = registry.some((r) => r.key === draft.key && r.active)

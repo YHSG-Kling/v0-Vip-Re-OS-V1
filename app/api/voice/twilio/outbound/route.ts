@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveInboundContext, validateTwilioSignature } from "@/lib/voice/twilio-voice"
 import { buildOutboundPrompt, twimlGatherTurn, twimlHangup, twimlPlay, appendTranscript } from "@/lib/voice/reception-brain"
+import { CAMPAIGN_DROP_HOLD_IN_FORCE, CAMPAIGN_VOICEMAIL_HELD, VOICEMAIL_WORDING_HELD } from "@/lib/communication/call-disclosures"
+import { recordSelfHeal } from "@/lib/kernel/self-heal-ledger"
 import { decodeOutboundBrief, composeVoicemailMessage } from "@/lib/voice/twilio-outbound"
 import { relayConfigured, twimlConnectRelay, gatedPhoneVoiceAttrs, relayCallUrl } from "@/lib/voice/conversation-relay"
 
@@ -90,8 +92,36 @@ export async function POST(request: NextRequest) {
   const { resolveCallRecordingPolicy, disclosureCoversRecording } = await import("@/lib/voice/call-recording")
   const recordingPolicy = await resolveCallRecordingPolicy(svc, ctx.brokerageId)
 
+  // Only a MACHINE or FAX answer is ever held (wave 160 LP1). "unknown" may be a person: they hear who is calling and how to
+  // stop at once (47 CFR 64.1200(a)(7)), and it is never recorded as a voicemail.
+  const machine = answeredBy.startsWith("machine") || answeredBy === "fax"
+  const leaveNothing = async (why: string, held = true) => {
+    await sentinelWrite(svc, svc.from("voice_calls").update({
+      status: "completed", outcome: held ? "authority_blocked" : "no_answer", ended_at: new Date().toISOString(),
+      transcription: appendTranscript(null, null, `(no message left — ${why})`),
+    }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_voicemail_close", reason: "the call must be answered; a lost status stamp is ledgered" })
+    return xml(`<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>`)
+  }
+  // A FAX is never greeted and never left a message.
+  if (answeredBy === "fax") return leaveNothing("a fax answered", false)
+  // CAMPAIGN VOICEMAIL HOLD: a telemarketing voicemail needs the toll-free opt-out line (lib/communication/call-disclosures.ts).
+  if (machine && !brief.nonTelemarketing && CAMPAIGN_DROP_HOLD_IN_FORCE) return leaveNothing(CAMPAIGN_VOICEMAIL_HELD)
+  // THE VOICEMAIL WORDS are consent wording: they are spoken only once this exact version is approved. Until then no message
+  // is left, and one item per brokerage says why.
   if (answeredBy.startsWith("machine")) {
-    const vm = composeVoicemailMessage(brief, ctx.identity.brokerageName, { recorded: recordingPolicy.enabled })
+    const { resolveConsentWordingActivation } = await import("@/lib/kernel/compliance/require-contact-consent")
+    const wording = await resolveConsentWordingActivation(svc, "ai_voice_call_disclosure")
+    if (wording.state !== "active") {
+      console.warn(`[voice/outbound] voicemail not left for CallSid ${callSid}: ${VOICEMAIL_WORDING_HELD}`)
+      const item = { brokerageId: ctx.brokerageId, subject: `voicemail_wording:${ctx.brokerageId}`, action: "voicemail_held_wording" }
+      const { data: open } = await svc.from("self_heal_events").select("id").eq("subject", item.subject).eq("action", item.action).eq("outcome", "escalated").limit(1)
+      if (!open?.length) await recordSelfHeal(svc, { ...item, domain: "data_flow", outcome: "escalated", detail: { flow: item.action, reason: VOICEMAIL_WORDING_HELD } })
+      return leaveNothing(VOICEMAIL_WORDING_HELD)
+    }
+  }
+
+  if (answeredBy.startsWith("machine")) {
+    const vm = composeVoicemailMessage(brief, ctx.identity.brokerageName, { recorded: recordingPolicy.enabled, callbackNumber: ctx.identity.callbackNumber })
 
     // WAVE 58 — the AMD voice-drop <Play>. Same honest, disclosure-compliant
     // script as the <Say> fallback (ONE vocabulary for "what does this

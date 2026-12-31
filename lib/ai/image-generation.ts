@@ -20,6 +20,7 @@
  * and use brokerageName text in the prompt instead.
  */
 
+import { logoFileReadable, LOGO_UNREADABLE } from "@/lib/branding/logo-readable"
 import "server-only"
 // Was `import { put } from "@vercel/blob"`. Survivor:
 // lib/remotion/media-host.ts#hostRenderedMedia → Supabase `agent-media`, which
@@ -29,6 +30,7 @@ import "server-only"
 import { hostRenderedMedia } from "@/lib/remotion/media-host"
 import { createServiceClient } from "@/lib/supabase/service"
 import sharp from "sharp"
+import { logoMarker } from "@/lib/storage/parse-object-url"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
 import { IMAGE_SCENE_REALISM_PROMPT_BLOCK } from "@/lib/video/realism-profile"
 import { imageUsageFrom, priceImageGeneration } from "@/lib/vendor-governance/cost-normalizer"
@@ -67,6 +69,8 @@ export interface BrandHints {
   brandVoiceTone?: string | null
   /** Brokerage or team logo URL — composited onto the finished image via Sharp */
   logoUrl?: string | null
+  /** The tenant whose storage folders the logo must sit in (defaults to spend.brokerageId; neither = held) */
+  brokerageId?: string | null
   /** When true, skip logo overlay and use brokerageName text in the prompt instead */
   noLogo?: boolean
   /**
@@ -327,11 +331,14 @@ async function generateImageBehindTheDoor(input: GenerateImageInput): Promise<Ge
   //    branding on photos and videos in the MLS feed.
   const logoUrl = input.brand?.logoUrl
   const skipLogo = input.brand?.noLogo === true || input.brand?.mlsClean === true
+  let marker = "" // travels with the file: this logo is already on it
   if (logoUrl && !skipLogo) {
     try {
+      const before = finalImageBytes
       finalImageBytes = await compositeLogoOntoImage(finalImageBytes, logoUrl)
+      if (finalImageBytes !== before) marker = logoMarker(logoUrl)
     } catch {
-      // Logo compositing is best-effort — don't fail the whole generation
+      return { success: false, errorCode: "unknown", error: LOGO_UNREADABLE, cost: price.costUsd, costBasis: price.costBasis, booked }
     }
   }
 
@@ -353,7 +360,7 @@ async function generateImageBehindTheDoor(input: GenerateImageInput): Promise<Ge
   try {
     permanentUrl = await hostRenderedMedia(
       createServiceClient(),
-      `ai-images/${input.purpose}/${Date.now()}-${randomSlug()}.png`,
+      `ai-images/${input.purpose}/${Date.now()}-${randomSlug()}${marker}.png`,
       Buffer.from(finalImageBytes),
       "image/png",
       "agent-media",
@@ -378,17 +385,34 @@ async function generateImageBehindTheDoor(input: GenerateImageInput): Promise<Ge
   }
 }
 
+/**
+ * OI-W160-13 — put a business's logo on an image that already exists (a coordinated post's picture or carousel slide).
+ * STRICT, unlike the best-effort composite at generation: any failure says why and returns no URL, so the caller holds the piece.
+ */
+export async function brandFinishedImage(a: { imageUrl: string; logoUrl: string; path: string }): Promise<{ ok: true; url: string } | { ok: false; why: string }> {
+  try {
+    const res = await callConnector<Buffer>({ connector: "asset-download", baseUrl: "", path: "", url: a.imageUrl, method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 20_000 })
+    if (!res.ok || !res.data) return { ok: false, why: "the picture could not be downloaded" }
+    const base = Buffer.from(res.data)
+    const out = await compositeLogoOntoImage(base, a.logoUrl, "top")
+    if (out === base) return { ok: false, why: "the logo file could not be downloaded" }
+    return { ok: true, url: await hostRenderedMedia(createServiceClient(), a.path, out, "image/png", "agent-media") }
+  } catch (e) {
+    return { ok: false, why: e instanceof Error ? e.message : String(e) }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Logo compositing via Sharp
 // ---------------------------------------------------------------------------
 
-async function compositeLogoOntoImage(imageBytes: Buffer, logoUrl: string): Promise<Buffer> {
+async function compositeLogoOntoImage(imageBytes: Buffer, logoUrl: string, corner: "bottom" | "top" = "bottom"): Promise<Buffer> {
   // Fetch the logo through the gateway (absolute-url download)
   const logoRes = await callConnector<Buffer>({
     connector: "asset-download", baseUrl: "", path: "", url: logoUrl,
     method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 20_000,
   })
-  if (!logoRes.ok || !logoRes.data) return imageBytes
+  if (!logoRes.ok || !logoRes.data) throw new Error("logo unreadable")
   const logoBytes = logoRes.data
 
   // Get the base image metadata to know its dimensions
@@ -432,9 +456,9 @@ async function compositeLogoOntoImage(imageBytes: Buffer, logoUrl: string): Prom
     .png()
     .toBuffer()
 
-  // Position: bottom-right corner
+  // Position: bottom-right corner; top-right for a finished piece, whose bottom edge may carry the legal attribution band.
   const left = baseWidth - pillW - padding
-  const top = baseHeight - pillH - padding
+  const top = corner === "top" ? padding : baseHeight - pillH - padding
 
   return sharp(imageBytes)
     .composite([{ input: logoPill, left, top }])
@@ -611,6 +635,14 @@ function randomSlug(): string {
  * this door — named in docs/operations/WAVE156-RENDER-AND-QUEUE.md.
  */
 export async function generateImage(input: GenerateImageInput): Promise<GenerateImageResult> {
+  // OI-W160-13: public marketing carries the composited logo. Only an MLS-clean image goes without (MLS rules forbid branding
+  // on listing media), so `noLogo` alone buys nothing. Held before any paid call.
+  if (input.brand && !input.brand.mlsClean) {
+    const held = { success: false as const, errorCode: "unknown" as const, error: "Not generated — add your logo under Settings, Branding; all marketing carries it." }
+    if (input.brand.noLogo) return held
+    if (!input.brand.logoUrl) return held
+    if (!(await logoFileReadable(input.brand.logoUrl, input.brand.brokerageId ?? input.spend?.brokerageId ?? null))) return { success: false, errorCode: "unknown", error: LOGO_UNREADABLE }
+  }
   const { runPaidEgress } = await import("@/lib/vendor-governance/paid-egress")
   const size = input.size ?? DEFAULT_SIZES[input.purpose]
   const quality = input.quality ?? "standard"

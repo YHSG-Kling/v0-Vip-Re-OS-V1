@@ -1290,7 +1290,7 @@ export async function routeHistoryToCanonicalEntity(
     // Hard stop detection (TCPA keywords)
     // TOMBSTONE (orphan doctrine §1.1; wave 148, lane 148B — C16): a local HARD_STOP regex stood here
     // (stop|cancel|end|quit|unsubscribe|remove me|opt out|optout — no "revoke", no "stopall"). "remove me" was merged onto
-    // the ONE list first; SURVIVOR: lib/ai-isa/opt-out-utils.ts:22 REVOCATION_KEYWORDS, read through isRevocationKeyword.
+    // the ONE list first; SURVIVOR: lib/ai-isa/opt-out-utils.ts:33 REVOCATION_KEYWORDS, read through isRevocationKeyword.
     const { isRevocationKeyword } = await import("@/lib/ai-isa/opt-out-utils")
     if (isRevocationKeyword(inboundText)) {
       // THE ONE opt-out writer (wave 160 F1a). TOMBSTONE: a hand-written contact_suppression_list insert plus a bare

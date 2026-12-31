@@ -52,7 +52,7 @@ import { stagedPublicationVerdict } from "./video-staging"
 import { getPublishedPostUrl } from "@/lib/social/get-published-post-url"
 import { finalizeForDistribution, recordDistributionPublication, resolveTenantBrandForFinal, stageDistributionFinal, type TenantBrandForFinal } from "@/lib/marketing/humanize-final"
 
-/** social_posts.post_brief key — ONE spelling, exact-match idempotency (never a LIKE scan). */
+/** social_posts.post_brief key (a jsonb string, m1607) — ONE spelling, exact-match idempotency (never a LIKE scan). */
 const YOUTUBE_AUTO_PUBLISH_BRIEF_PREFIX = "YOUTUBE AUTO-PUBLISH — video_project:"
 
 /** @proofSeam scripts/video-pipeline-truth-guard.ts asserts the queued post carries exactly this key. */
@@ -139,9 +139,12 @@ export async function queueYouTubeAutoPublish(svc: any, videoId: string, deps: {
     if (!policy.youtube) return { queued: false, reason: `tenant policy ${VIDEO_AUTO_PUBLISH_POLICY_KEY}.youtube is off` }
 
     const brief = youtubeAutoPublishBrief(p.id)
-    const { data: existing, error: existErr } = await svc.from("social_posts")
-      .select("id").eq("brokerage_id", p.brokerage_id).eq("platform", "youtube").eq("post_brief", brief).limit(1).maybeSingle()
-    if (existErr) return { queued: false, reason: `idempotency read refused: ${existErr.message}` }
+    // post_brief is jsonb (m1607): `.eq` against a bare string is refused, so the key is compared here over every one of the tenant's YouTube rows.
+    const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+    const prior = await readRosterPages<{ id: string; post_brief: unknown }>((from, to) =>
+      svc.from("social_posts").select("id, post_brief").eq("brokerage_id", p.brokerage_id).eq("platform", "youtube").order("id").range(from, to))
+    if (!prior.ok) return { queued: false, reason: `idempotency read refused: ${prior.error}` }
+    const existing = prior.rows.find((r) => r.post_brief === brief)
     if (existing) return { queued: true, socialPostId: (existing as { id: string }).id, alreadyQueued: true }
 
     const { data: accounts, error: acctErr } = await svc.from("social_media_accounts")
@@ -222,7 +225,7 @@ interface PublishedYouTubePost {
   platform: string | null
   external_post_id: string | null
   media_urls: string[] | null
-  post_brief: string | null
+  post_brief: unknown
   published_at?: string | null
 }
 
@@ -355,7 +358,7 @@ export type YouTubePrivacyResolution =
  */
 export async function resolveYouTubePrivacy(
   svc: any,
-  post: { brokerage_id: string | null; media_urls?: string[] | null; post_brief?: string | null },
+  post: { brokerage_id: string | null; media_urls?: string[] | null; post_brief?: unknown },
 ): Promise<YouTubePrivacyResolution> {
   try {
     if (!post.brokerage_id) return { ok: false, reason: "post has no tenant — the file cannot be classified" }

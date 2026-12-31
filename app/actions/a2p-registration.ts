@@ -13,6 +13,7 @@
 // on /settings/branding's Business registration card and pulled by
 // resolveA2pProfile through lib/branding/business-registration.ts.
 
+import { withActionLedger } from "@/lib/kernel/action-ledger"
 import { createServiceClient } from "@/lib/supabase/service"
 // ★ ACT-AS SEAM — TWO ENTRY POINTS, ONE GATE ★ resolveActingContext for the
 // status read, resolveWriteContext for the carrier filing.
@@ -136,12 +137,28 @@ export async function runA2pRegistrationAction(): Promise<{ ok: boolean; statusL
   const auth = await requireBrokerCtx("write")
   if (!auth.ok) return { ok: false, statusLine: "", error: auth.error }
   const svc = createServiceClient()
-  const r = await syncA2pStatus(svc, auth.brokerageId, { resume: true })
+  // A refused run (another run is filing, or the claim could not be written) settles as REFUSED, never as a failed filing.
+  // A resume can re-file a fee-bearing registration, so it is on the action ledger.
+  let synced: Awaited<ReturnType<typeof syncA2pStatus>> | null = null
+  const receipt = await withActionLedger<{ success: boolean; error?: string; refused?: boolean }>(
+    { brokerageId: auth.brokerageId, action: "platform.business_registration.resume", actor: { type: "user", userId: auth.userId }, subject: { type: "provider_credential", ref: "phone:twilio_a2p" }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", trustClass: "authorized_human" },
+    async () => {
+      synced = await syncA2pStatus(svc, auth.brokerageId, { resume: true })
+      return { success: synced.ok, error: synced.ok ? undefined : synced.reason, refused: synced.refused }
+    },
+    {
+      settle: (x) => x.success ? { status: "executed", outcome: "resumed" } : x.refused ? { status: "skipped", outcome: "refused", error: x.error ?? null } : { status: "failed", outcome: "resume_failed", error: x.error ?? null },
+      replay: (claim) => ({ success: false, error: `The registration resume was not run (${claim.kind}).` }),
+    },
+  )
+  const r = synced as Awaited<ReturnType<typeof syncA2pStatus>> | null
+  if (!r) return { ok: false, statusLine: "", error: receipt.error ?? "The registration resume was not run." }
   const { state } = await loadA2pState(svc, auth.brokerageId)
-  await svc.from("phone_number_events").insert({
+  const { error: auditError } = await svc.from("phone_number_events").insert({
     brokerage_id: auth.brokerageId, phone_number: "a2p",
     event_type: "webhooks_bound", source: "a2p_registration",
     notes: `A2P step machine ran → ${nextA2pStep(state)}${!r.ok ? ` (error: ${r.reason.slice(0, 160)})` : ""}`,
-  }).then(undefined, () => {})
-  return { ok: r.ok, statusLine: describeA2pState(state), uiState: r.uiState, uiLabel: r.uiLabel, error: r.ok ? undefined : r.reason }
+  })
+  if (auditError) console.error("[a2p-registration] resume audit line refused:", auditError.message)
+  return { ok: r.ok, statusLine: r.refused ? r.reason : describeA2pState(state), uiState: r.uiState, uiLabel: r.uiLabel, error: r.ok ? undefined : r.reason }
 }

@@ -19,6 +19,7 @@
  * ok=false and dispatchDirectMail falls back to the brokerage's
  * pre-uploaded Lob template id.
  */
+import { logoFileReadable, LOGO_UNREADABLE } from "@/lib/branding/logo-readable"
 import "server-only"
 // Was `import { put } from "@vercel/blob"`. Survivor:
 // lib/remotion/media-host.ts#hostRenderedMedia → Supabase `media`, the bucket
@@ -105,6 +106,8 @@ export async function renderPostcardBothSides4x6(args: {
     teamId:      args.copyCtx.teamId ?? null,
     agentUserId: args.copyCtx.agentUserId ?? null,
   })
+  if (!brand.visual.logoUrl) return { ok: false, error: "Not mailed — add your logo under Settings, Branding; all marketing carries it." }
+  if (!(await logoFileReadable(brand.visual.logoUrl, args.brokerageId))) return { ok: false, error: LOGO_UNREADABLE }
   const copyResult = await draftPostcardCopy(args.copyCtx)
   if (!copyResult.ok) {
     return { ok: false, error: "compliance_gate_failed", violations: copyResult.violations, complianceEventId: copyResult.complianceEventId }
@@ -227,6 +230,8 @@ export async function renderPostcardBothSides6x9(args: {
     teamId:      args.copyCtx.teamId ?? null,
     agentUserId: args.copyCtx.agentUserId ?? null,
   })
+  if (!brand.visual.logoUrl) return { ok: false, error: "Not mailed — add your logo under Settings, Branding; all marketing carries it." }
+  if (!(await logoFileReadable(brand.visual.logoUrl, args.brokerageId))) return { ok: false, error: LOGO_UNREADABLE }
   const copyResult = await draftPostcardCopy(args.copyCtx)
   if (!copyResult.ok) {
     return { ok: false, error: "compliance_gate_failed", violations: copyResult.violations, complianceEventId: copyResult.complianceEventId }

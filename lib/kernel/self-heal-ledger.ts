@@ -48,6 +48,19 @@ export interface FlowContract {
  * contract are concrete rows, so a detection is a real break, never noise.
  */
 export const FLOW_CONTRACTS: Record<string, FlowContract> = {
+  unconfirmed_booking_unreached: {
+    tier: "escalate",
+    action: null,
+    reason: "Only a person can reach a homeowner who has no email, or whose notice failed after the bounded tries.",
+    describes: "a released, never-confirmed appointment whose homeowner or staff notice did not go out",
+  },
+  // Wave 160 F6: money is involved, so a person checks the carrier console; nothing re-files by itself.
+  a2p_paid_result_not_saved: {
+    tier: "escalate",
+    action: null,
+    reason: "The carrier accepted a paid filing that could not be saved; filing again could charge twice.",
+    describes: "a texting or calling registration the carrier accepted but the system could not save",
+  },
   // Wave 159 round Z (lane ZB, Z18 / RA13): the two webhook doors whose failed write used to be logged and lost.
   whisper_bridge_status_orphan: {
     tier: "probation",
@@ -96,6 +109,12 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
   },
 
   // ── PROBATION: deterministic, but heals report until autonomy is EARNED ──
+  // Wave 160 (LV-LEADS): route-to-who-paid exceptions — a person decides; no repair is attempted.
+  paid_payer_unhonoured: { tier: "escalate", action: null, reason: "Who paid for an ad cannot be honoured; only a person can correct the campaign's payer.", describes: "a paid ad whose payer is unreadable, inactive, outside the tenant or the team, or an agent inside a brokerage" },
+  paid_pause_unrecorded: { tier: "escalate", action: null, reason: "An ad somebody other than the brokerage paid for was paused with no time recorded; only a person can say whose lead it is.", describes: "a lead around a pause the OS has no record of, on an agent-paid or team-paid ad" },
+  paid_page_collision: { tier: "escalate", action: null, reason: "Two tenants map one Facebook Page; choosing between them by row order would hand one tenant the other's lead.", describes: "a lead form on a Facebook Page that two accounts claim — the lead is parked until one disconnects" },
+  paid_watch_unchecked: { tier: "escalate", action: null, reason: "The idle paid-lead watch could not check; that is never the same as nothing due.", describes: "a paid lead the idle watch could not check" },
+  paid_needs_person: { tier: "escalate", action: null, reason: "The tenant's AI autonomy is off, so nothing is moved; a person has to act.", describes: "an idle paid lead that needs a person" },
   meta_lead_orphan: {
     tier: "probation",
     action: "replay_meta_lead",
@@ -163,6 +182,12 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
     describes: "a lender-recorded clear-to-close whose client-facing milestone still shows pending",
   },
 
+  voice_drop_campaign_held: {
+    tier: "escalate", action: null,
+    reason: "Federal rules need a toll-free opt-out number on recorded marketing voicemails; release waits for the shared toll-free opt-out line and the consent rules, never a repair.",
+    describes: "a ringless voicemail campaign that is held and has sent nothing",
+  },
+
   // ── ESCALATE: detected with zero false positives, routed to a human ──
   egress_rejected: {
     tier: "escalate",
@@ -183,6 +208,12 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
     action: null,
     reason: "The provider redelivers, but a disconnected account or a bad file needs a person; the item closes itself when a later delivery keeps the files.",
     describes: "a completed e-signature envelope whose signed PDF or certificate was not kept in the deal file",
+  },
+  shared_state_rule: {
+    tier: "escalate",
+    action: null,
+    reason: "A state rule every brokerage in the state shares is changed by platform staff only; an approval of a rule nothing runs needs an engineering change.",
+    describes: "an approved state-rule change waiting on platform staff",
   },
   reaper_run_failed: {
     tier: "escalate",
@@ -262,7 +293,7 @@ export async function recordSelfHeal(svc: any, evt: {
   action: string
   outcome: SelfHealOutcome
   detail?: Record<string, unknown>
-}): Promise<void> {
+}): Promise<boolean> {
   // Best-effort and NEVER throws (its callers record a heal after the decision already ran),
   // but a refusal is READ and reported, never swallowed (CLAUDE.md §3) — a resolved { error }
   // and a thrown/rejected insert both land in the same log line.
@@ -276,8 +307,10 @@ export async function recordSelfHeal(svc: any, evt: {
       detail: (evt.detail ?? {}) as any,
     })) ?? {}
     if (ledgerErr) console.error(`[self-heal-ledger] self_heal_events row refused: ${ledgerErr.message}`)
+    return !ledgerErr
   } catch (e) {
     console.error(`[self-heal-ledger] self_heal_events insert threw: ${e instanceof Error ? e.message : String(e)}`)
+    return false
   }
 }
 

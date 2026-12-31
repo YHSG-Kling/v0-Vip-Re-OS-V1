@@ -9,6 +9,7 @@ import { CoachingDashboardClient } from "./coaching-dashboard-client"
 // the AI cost row, and no receipt. TOMBSTONE: the direct engine import that stood here is removed; the page now goes through the
 // door (gate → receipt → survivor), the same path the CRM contact card takes. The engine is the survivor and keeps its name.
 import { getBuyerCoaching } from "@/app/actions/buyer-coaching"
+import { withCoachingViewReceipt } from "@/lib/intelligence/coaching-view"
 // Weekly Report card is now fed by the OUTCOME-BASED agent-coaching loop (single source
 // of truth). getAgentWeeklyReport returns the exact dashboard shape the retired
 // getLatestWeeklyReport did ({overall_score, headline, wins, gaps, ...id, created_at}).
@@ -127,7 +128,7 @@ export default async function CoachingPage() {
   // Fetch coaching content for each buyer and seller
   // Through the session door (see the tombstone at the import): the tenant, the staff gate and the receipt are the door's. A card the
   // door refuses is left off and COUNTED (buyerCoachingUnread below — a number, no name or id), never filled with a stand-in.
-  const buyerCoachingPromises = buyerContacts.map(async (contact) => {
+  const buyerCoachingPromises = () => buyerContacts.map(async (contact) => {
     const r = await getBuyerCoaching({ contactId: contact.id })
     if (!r.success || !r.coaching) {
       console.error("[coaching] buyer card not loaded:", r.error ?? "no coaching returned")
@@ -147,7 +148,7 @@ export default async function CoachingPage() {
     }
   })
 
-  const sellerCoachingPromises = activeListings.map(async (listing) => {
+  const sellerCoachingPromises = () => activeListings.map(async (listing) => {
     // seller persona lives on the seller CONTACT (PostgREST embed → array); strip the
     // embed off the listing object so it matches the downstream SellerCoachingItem shape.
     const sellerEmbed = (listing as any).seller
@@ -201,10 +202,15 @@ export default async function CoachingPage() {
   const liveShares = moments.flatMap((m) => (m.sharedClients ?? []).map((g) => ({ momentId: m.momentId, contactId: g.contactId, contactName: contactName.get(g.contactId) ?? "A client", mentorName: m.mentor?.name ?? "your mentor", expiresAt: g.expiresAt })))
   const myArticles = myArticleRows.map((a) => ({ id: a.id, title: a.title, summary: a.summary, body: a.body, status: a.status, teamScoped: !!a.team_id }))
 
-  const [buyerCoachingRows, sellerCoachingRows] = await Promise.all([
-    Promise.all(buyerCoachingPromises),
-    Promise.all(sellerCoachingPromises),
-  ])
+  // F7 (wave 160): ONE receipt for this view, naming every card it loads; the door records nothing of its own inside it.
+  const viewed = await withCoachingViewReceipt(
+    { brokerageId, userId: user.id },
+    [...buyerContacts.map((c) => `contact:${c.id}`), ...activeListings.map((l) => `listing:${l.id}`)],
+    () => Promise.all([Promise.all(buyerCoachingPromises()), Promise.all(sellerCoachingPromises())]),
+  )
+  if (!viewed.ok) console.error("[coaching] view not recorded, cards not loaded:", viewed.error)
+  // A view that could not be recorded loads nothing, and every card is COUNTED as unread below.
+  const [buyerCoachingRows, sellerCoachingRows] = viewed.ok ? viewed.value : [buyerContacts.map(() => null), activeListings.map(() => null)]
   const sellerCoachingResults = sellerCoachingRows.filter((r): r is NonNullable<typeof r> => r !== null)
   const sellerCoachingUnread = sellerCoachingRows.length - sellerCoachingResults.length
   const buyerCoachingResults = buyerCoachingRows.filter((r): r is NonNullable<typeof r> => r !== null)

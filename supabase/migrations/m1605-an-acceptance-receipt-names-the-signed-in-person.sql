@@ -1,7 +1,7 @@
 -- OWNER SQL PACKET — NOT APPLIED — Wave 159
 -- (wave 160, lane LP2 r8 F). The integrator applies it; no lane does.
 --
--- m1604 — AN ACCEPTANCE RECEIPT NAMES THE SIGNED-IN PERSON.
+-- m1605 — AN ACCEPTANCE RECEIPT NAMES THE SIGNED-IN PERSON.
 --
 -- WHY. A receipt on public.platform_tos_acceptances names an email address only; who was signed in when it was written is on the
 -- platform evidence row, not on the receipt. The code (app/actions/public/tos-acceptance.ts appendReceipts) writes actor_user_id

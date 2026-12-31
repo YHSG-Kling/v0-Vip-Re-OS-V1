@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/wave159-e2-guard.ts — WAVE 159, lane 159E2: a working unsubscribe / preference link in every marketing email;
  * transactional mail classified by its primary purpose and never suppressed by a marketing opt-out.
@@ -75,6 +76,8 @@ function aliasPath(rel: string): string | null {
   }
   return null
 }
+// FIXTURE MOVED (wave 160 F7): the sending account has authenticated the tenant's domain (the provider's domain list, faked).
+BY_SPEC["@/lib/kernel/email-deliverability"] = `export * from "${pathToFileURL(join(ROOT, "lib/kernel/email-deliverability.ts")).href}"; export async function listAuthenticatedSenderDomains(){ return new Set(["harborrealty.test"]) }`
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
@@ -119,10 +122,11 @@ function contact(cid: string, brokerageId = B, extra: Row = {}): Row {
 function world(extra: Partial<Parameters<typeof memSupabase>[1]> = {}): MemClient {
   const mem = memSupabase({
     brokerages: [
-      { id: B, name: "Harbor Realty", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl" },
-      { id: B_BARE, name: "Bare Realty", dba: null, address: null, city: null, state: null, zip: null },
+      // FIXTURE MOVED (wave 160 F7): the sender's domain is on the brokerage's own record — a configured address is no longer enough.
+      { id: B, name: "Harbor Realty", email: "office@harborrealty.test", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl", logo_url: "https://cdn.example.test/logo.png" },
+      { id: B_BARE, name: "Bare Realty", dba: null, address: null, city: null, state: null, zip: null, logo_url: "https://cdn.example.test/logo.png" },
       // An address and a name on file, but NO License # (and no office that holds one).
-      { id: B_NOLIC, name: "Unlicensed Listing Co", dba: null, address: "9 Gulf Way", address_line2: null, city: "Navarre", state: "FL", zip: "32566", license_number: null, license_state: null },
+      { id: B_NOLIC, name: "Unlicensed Listing Co", dba: null, address: "9 Gulf Way", address_line2: null, city: "Navarre", state: "FL", zip: "32566", license_number: null, license_state: null, logo_url: "https://cdn.example.test/logo.png" },
     ],
     users: [{ id: U, email_signature: null }, { id: U_OFFICE, email: AGENT_MAIL, email_signature: null, location_id: OFFICE }, { id: U_X, email: OTHER_AGENT_MAIL, email_signature: null },
       { id: U_STAFF, brokerage_id: B, platform_role: "marketing", email_signature: `<p>${STAFF_SIGNATURE}</p>` }, { id: U_STAFF2, brokerage_id: B, platform_role: "admin", email_signature: null },
@@ -209,6 +213,12 @@ async function main() {
     const unstated = await send({ to: "subscriber-only@example.test", systemSource: "newsletter" })
     check("FOOTER POSITIVE a newsletter with NO stated purpose is still marketing (it was `conversation` at base) → full footer + one-click",
       unstated.r?.success === true && (lastSent()?.headers as Row | undefined)?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click", { r: unstated.r, h: lastSent()?.headers })
+
+    const noLogoWorld = world()
+    ;(noLogoWorld.tables.brokerages as Row[]).find((b) => b.id === B)!.logo_url = null // FIXTURE MOVED control: the same world with no logo
+    const noLogo = await send({ to: "subscriber-only@example.test", systemSource: "newsletter" })
+    check("FOOTER NEGATIVE (OI-W160-13 control) the same newsletter with no logo on file is HELD at the footer gate, zero provider calls",
+      noLogo.r?.success === false && noLogo.r?.providerKey === "marketing_footer_gate" && /your logo/.test(JSON.stringify(noLogo.r)) && sentCount() === 0, { r: noLogo.r, threw: noLogo.threw })
 
     world()
     const byToken = await send({ to: mail(C1), contactId: C1, channelPurpose: "campaign", systemSource: "email_campaign" })
@@ -331,6 +341,11 @@ async function main() {
       ;(T.platform_credentials ??= []).push({ id: id(), brokerage_id: B, platform: "sendgrid", is_active: true, config: { from_email: TENANT_SENDER, from_name: "Harbor Realty" } })
       ;(T.email_campaigns ??= []).push({ id: CMP, brokerage_id: B, agent_id: agentId, created_by: U, subject_line: "Navarre spring market", content: "<p>Inventory in Navarre rose this month.</p>", template_id: null, status: "draft", audience_segment_id: null })
       ;(T.email_sends ??= []).push({ id: id(), campaign_id: CMP, contact_id: C1, status: "queued" })
+      // FIXTURE MOVED (wave 160 lane LV-COMMS G10): an agent's campaign now reaches only that agent's own contacts, so the queued
+      // recipient is the campaign agent's.
+      for (const c of (T.contacts ?? []) as Row[]) if (c.id === C1 && agentId) c.agent_id = agentId
+      // ...and the agent's seat is on the tenant's roster, as every live agent's is.
+      for (const u of (T.users ?? []) as Row[]) if (u.id === U_OFFICE) Object.assign(u, { brokerage_id: B, user_type: "agent", status: "active", deleted_at: null })
       return { mem, CMP, T }
     }
     const run = (mem: MemClient, cmp: string) => sendCampaignNow ? drive(() => sendCampaignNow(mem, cmp)) : Promise.resolve({ r: undefined as Row | undefined, threw: "sendCampaignNow absent" })

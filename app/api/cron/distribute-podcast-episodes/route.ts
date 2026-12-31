@@ -90,9 +90,12 @@ export async function GET(request: NextRequest) {
     const { data: episodes, error: fetchError } = await supabase
       .from("podcast_episodes")
       .select("*")
-      .eq("status", "completed")
+      // A scheduled episode (app/actions/podcast-generation.ts) is due once its time has passed — it was never picked up.
+      .in("status", ["completed", "scheduled"])
       .eq("approval_status", "approved")
       .is("published_at", null)
+      // Due only, IN THE QUERY: filtered after .limit(10), ten future episodes starved every tenant.
+      .or(`status.eq.completed,scheduled_at.lte.${new Date().toISOString()}`)
       .not("publish_channels", "eq", "{}")
       .order("created_at", { ascending: true })
       .limit(10)
@@ -113,6 +116,7 @@ export async function GET(request: NextRequest) {
     // ══════════════════════════════════════════════════════════════════════════
     // STEP 2: Process each episode
     // ══════════════════════════════════════════════════════════════════════════
+    syndicationByEpisode.clear() // a warm instance replayed last tick's answer
     for (const episode of episodes) {
       results.processed++
 
@@ -168,12 +172,15 @@ export async function GET(request: NextRequest) {
         // ══════════════════════════════════════════════════════════════════════
         let allSucceeded = true
         let anySucceeded = false
+        let pending = false // a channel still queued for a later tick
 
         for (const channelName of remainingChannels) {
           const channelConfig = enabledChannelMap.get(channelName)
 
           // Skip if channel is not enabled for this brokerage
           if (!channelConfig) {
+            allSucceeded = false // a requested channel did not get it: the episode is not "published"
+            results.errors.push(`Episode ${episode.id} → ${channelName}: the channel is not enabled for this brokerage`)
             continue
           }
 
@@ -184,11 +191,13 @@ export async function GET(request: NextRequest) {
 
           // Skip if already processed (success or permanent failure)
           if (existingLog && existingLog.distribution_status !== "queued") {
+            if (existingLog.distribution_status !== "published") allSucceeded = false // an earlier failure stays a failure
             continue
           }
           // A transient failure re-queued by the retry policy waits for its next_attempt_at (bounded backoff).
           if (existingLog && !podcastRetryDue(existingLog.provider_response, new Date())) {
             allSucceeded = false
+            pending = true
             continue
           }
 
@@ -270,6 +279,7 @@ export async function GET(request: NextRequest) {
               .eq("id", logId), { table: "podcast_distribution_log", flow: "podcast_distribution_log_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
 
             allSucceeded = false
+            if (verdict.retry) pending = true
             results.failed++
             results.errors.push(
               `Episode ${episode.id} → ${channelName}: ${distError.message}${verdict.retry ? ` (transient — retry ${verdict.state.attempts} at ${verdict.state.next_attempt_at})` : ` (${verdict.state.terminal_reason})`}`
@@ -298,6 +308,15 @@ export async function GET(request: NextRequest) {
               published_at: new Date().toISOString(),
             })
             .eq("id", episode.id), { table: "podcast_episodes", flow: "podcast_episodes_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+        }
+
+        // Nothing left to try and not every channel got it: the episode closes as 'failed'. Left 'completed' it would hold one of
+        // the ten slots on every tick.
+        if (!allSucceeded && !pending) {
+          const { error: closeErr } = await supabase.from("podcast_episodes")
+            .update({ status: "failed", error_message: `Not published on every channel: ${results.errors.filter((e) => e.startsWith(`Episode ${episode.id}`)).join("; ") || "an earlier attempt failed"}`.slice(0, 1000) })
+            .eq("id", episode.id)
+          if (closeErr) console.error(`[distribute-podcast] episode ${episode.id} not closed: ${closeErr.message}`)
         }
 
         // THE VERSION THAT WENT OUT (owner ruling 20 — wave 145, lane 145Z; lane 145G Outside-lane 4): the episode's script (what
@@ -439,7 +458,7 @@ async function distributeToChannel(
     title: episode.title ?? "Episode",
     summary: episode.description ?? episode.summary ?? "",
     audioUrl: episode.audio_url ?? "",
-  })
+  }, { brokerageId: episode.brokerage_id, episodeId: episode.id })
   if (!syn.ok || !syn.episodeId) {
     const failure = { error: syn.error ?? "Distributor rejected the episode" }
     syndicationByEpisode.set(episode.id, failure)

@@ -1,3 +1,5 @@
+import { logoFileReadable } from "@/lib/branding/logo-readable"
+import { LogoHeld } from "@/components/branding/logo-held"
 import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
@@ -19,6 +21,7 @@ import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
 import { buildRealEstateListingJsonLd, buildBreadcrumbJsonLd, serializeJsonLd } from "@/lib/geo/video-landing"
 import { siteUrl } from "@/lib/platform/site-url"
 import { listingPhotoUrl, loadProductBrand, readableTextOn, safeBrandColor, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 import { BrokerageBrand, HomeCover, TenantMarkBadge } from "@/app/components/portal/HomeCover"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 
@@ -371,7 +374,11 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   const officePhone: string | null = agentPhone ? null : (((brokerageResult as any)?.data?.phone ?? "") as string).trim() || null
   // The tenant's mark and color for a home with no photo yet (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
   const brokerageRow = (brokerageResult as { data?: { logo_url?: string | null; primary_color?: string | null } | null })?.data ?? null
-  const mark = tenantMarkFrom(brokerageName ? { displayName: brokerageName, visual: { logoUrl: brokerageRow?.logo_url ?? null, primaryColor: brokerageRow?.primary_color ?? null } } : null)
+  const brandLogo = listing.brokerage_id ? await resolveBrandLogo({ brokerageId: listing.brokerage_id }) : null
+  const mark = tenantMarkFrom(brokerageName ? { displayName: brokerageName, visual: { logoUrl: brandLogo ?? brokerageRow?.logo_url ?? null, primaryColor: brokerageRow?.primary_color ?? null } } : null)
+  const logo = brandLogo ?? brokerageRow?.logo_url ?? null
+  if (listing.brokerage_id) if (!logo) return <LogoHeld />
+  if (listing.brokerage_id) if (!(await logoFileReadable(logo, listing.brokerage_id))) return <LogoHeld unreadable />
   const coverColor = safeBrandColor(brokerageRow?.primary_color)
   // THE WAY TO THE BROKERAGE'S SITE (lane WJ) — the agent page's rule: no slug, archived or deleted → no link (it serves no site).
   const siteRow = (brokerageResult as { data?: { slug?: string | null; status?: string | null; deleted_at?: string | null } | null })?.data ?? null

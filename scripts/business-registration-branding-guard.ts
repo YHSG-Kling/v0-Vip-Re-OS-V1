@@ -66,7 +66,9 @@ function fakeDb(tables: Record<string, Row[]>) {
     q.select = () => q
     q.order = () => q
     q.limit = (n: number) => { lim = n; return q }
-    q.eq = (k: string, v: any) => { preds.push((r) => r[k] === v); return q }
+    // FIXTURE MOVED (wave 160 F6): the registration save is compare-and-set on config->>updated_at, and numbers are paged.
+    q.range = () => q
+    q.eq = (k: string, v: any) => { preds.push((r) => { const [c, key] = k.split("->>"); return (key ? r[c]?.[key] : r[c]) === v }); return q }
     q.in = (k: string, vs: any[]) => { preds.push((r) => vs.includes(r[k])); return q }
     q.is = (k: string, v: any) => { preds.push((r) => (v === null ? r[k] == null : r[k] === v)); return q }
     q.not = (k: string, _op: string, v: any) => {

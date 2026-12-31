@@ -69,7 +69,9 @@ async function main() {
   check("LinkedIn → no video route (the text master covers it)", !vc.decidePlatformVariant({ platform: "linkedin", account: { isActive: true, scope: null }, media: vid }).ok)
   check("EGRESS: a text-only post to TikTok is held — a text post is never presented as a video", !vc.mediaEgressVerdict("tiktok", []).ok)
   check("EGRESS: an image to TikTok is held", !vc.mediaEgressVerdict("tiktok", ["https://x.test/a.jpg"]).ok)
-  check("EGRESS: a video to Instagram's image publisher is held (handoff)", !vc.mediaEgressVerdict("instagram", ["https://x.test/a.mp4"]).ok)
+  // FIXTURE MOVED (wave 160, lane PUB brief item 2): the Instagram publisher now posts reels, so a video no longer stops at
+  // egress (scripts/wave160-pub-guard.ts §2 holds the journey). Controls: text to Instagram and a video to Pinterest are held.
+  check("EGRESS: a video passes to Instagram's reel publisher; a text-only post to Instagram and a video to Pinterest are held", vc.mediaEgressVerdict("instagram", ["https://x.test/a.mp4"]).ok && !vc.mediaEgressVerdict("instagram", []).ok && !vc.mediaEgressVerdict("pinterest", ["https://x.test/a.mp4"]).ok)
   check("EGRESS positive: an mp4 to TikTok passes; an unknown-kind URL passes to the provider; text to LinkedIn passes", vc.mediaEgressVerdict("tiktok", ["https://x.test/a.mp4"]).ok && vc.mediaEgressVerdict("youtube", ["https://x.test/blob/123"]).ok && vc.mediaEgressVerdict("linkedin", []).ok)
 
   // ── §B ────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 "use server"
 
+import { AUTOMATED_ESTIMATE_METHODS } from "@/lib/home-value/estimate-methods"
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { createClient } from "@/lib/supabase/server"
@@ -8,6 +9,7 @@ import { KernelEvent } from "@/lib/kernel/events"
 // Wave 148 (lane 148B): THE one intake door (C8) + the one consent component's server contract (C15). The separate portal
 // invite import (createPortalInviteForContact) is gone — the invite is captureContact's.
 import { captureContact, captureConsentedContact, consentGrantsFromComponent, legacyBoxPhoneConsent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
+import { captureAttributionFields } from "@/lib/lead-magnets/attribution"
 import { CONTACT_SOURCE_HOME_VALUE } from "@/lib/campaigns/contact-sources"
 import { autoEnrollContact } from "@/lib/campaign-sequences/auto-enroll"
 import { pushPortalValueCard } from "@/lib/kernel/portal-value"
@@ -20,6 +22,7 @@ import {
   listingAppointmentPolicyStamp,
   resolveListingAppointmentTimeZone,
 } from "@/lib/home-value/listing-appointment"
+import { zonedWallTimeToInstant } from "@/lib/compliance/trid-disclosure-clock"
 import { composeHomeValueReportEmail } from "@/lib/home-value/report-email"
 import { bestEffort } from "@/lib/db/best-effort"
 import { usd } from "@/lib/format/money"
@@ -73,6 +76,8 @@ interface HomeValueFormData {
   phone: string
   agentSlug?: string
   utmSource?: string
+  /** The page's own query string: carries the one paid tag (`ad_campaign_id`), verified at capture. */
+  pageQuery?: string
   /**
    * THE ONE CONSENT COMPONENT's submission (C15 — wave 148, lane 148B). The service-delivery box ("contact me about my home
    * value estimate") is required; marketing boxes are optional and per channel. The wording is re-rendered on the server.
@@ -131,11 +136,10 @@ interface AIValuationResponse {
   /**
    * What actually produced the number, stored to home_value_estimates.methodology:
    *   ai_cma                 — adjusted comparable sales (runAiCma found comps)
-   *   sqft_regional_average  — no comps available; sqft × ONE flat rate ($200/sqft) that no local sale produced.
-   *                            NOT a CMA, and labelled so on the record. (The key predates this wording and stays — it is
-   *                            a CHECK vocabulary value; the rate is flat, not regional.)
+   *   rentcast / batchdata   — that provider's automated valuation model (requestPropertyValuation), m1604
+   * A legacy `sqft_regional_average` row may exist in the table; nothing writes it any more and no homeowner is shown it.
    */
-  methodology: "ai_cma" | "sqft_regional_average"
+  methodology: "ai_cma" | "rentcast" | "batchdata"
 }
 
 // ============================================================================
@@ -375,6 +379,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       ownerAgentId: resolvedAgentId,
       creatorUserId: resolvedAgentUserId,
       source: CONTACT_SOURCE_HOME_VALUE,
+      ...captureAttributionFields(String(formData.pageQuery ?? "").slice(0, 2000)),
       first_name: firstName,
       last_name: lastName,
       email: email?.trim().toLowerCase() || null,
@@ -531,7 +536,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     // spends nothing.
     const reusable = await findUnexpiredEstimate(supabase, resolvedBrokerageId, { propertyAddress, city, state, zipCode })
     if (!reusable.ok) return { success: false, error: "We could not prepare your estimate just now. Please try again." }
-    const aiValuation: StoredValuation = reusable.estimate ?? await generateAIValuation({
+    const made = reusable.estimate ? { ok: true as const, estimate: reusable.estimate as StoredValuation } : await generateAIValuation({
       propertyAddress,
       city,
       state,
@@ -546,6 +551,8 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       contactId,
       supabase,
     })
+    let aiValuation: StoredValuation | null = made.ok ? made.estimate : null
+    let noValueReason: string | null = made.ok ? null : made.reason
 
     // Step 6: INSERT home_value_estimates
     //
@@ -561,7 +568,10 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     // — the portal card and the email — reads THIS, not `aiValuation`. Same row,
     // one set of figures, so the two surfaces cannot disagree and neither one
     // recomputes a value the record does not hold.
-    const { data: storedEstimate, error: estimateError } = await supabase
+    // No value → no estimate row, no number on any surface. The reason travels with the event, the activity and the notice.
+    let storedEstimate: StoredHomeValueEstimate | null = null
+    if (aiValuation) {
+    const { data: stored, error: estimateError } = await supabase
       .from("home_value_estimates")
       .insert({
         valuation_request_id: valuationRequest.id,
@@ -587,12 +597,20 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       )
       .single()
 
-    if (estimateError || !storedEstimate) {
+    if (estimateError?.code === "23514") {
+      // The store does not admit this method yet (m1604 not applied): no number is shown rather than a mislabelled one.
+      noValueReason = `the ${aiValuation.methodology} estimate could not be stored under its own method (${estimateError.message})`.slice(0, 400)
+      aiValuation = null
+    } else if (estimateError || !stored) {
       console.error("Error creating estimate:", estimateError)
       return { success: false, error: "Failed to create estimate" }
+    } else {
+      storedEstimate = stored as StoredHomeValueEstimate
+    }
     }
 
     // Step 7: UPDATE contacts.home_value_estimate
+    if (storedEstimate) {
     const { error: contactValueError } = await supabase
       .from("contacts")
       .update({ home_value_estimate: storedEstimate.estimated_value_mid })
@@ -611,6 +629,17 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       }))
       if (!prov.ok) console.warn("[home-value] home_value_estimate provenance not recorded:", prov.error)
     }
+    }
+
+    if (noValueReason) {
+      console.warn(`[home-value] request ${valuationRequest.id}: no value shown — ${noValueReason}`)
+      const { error: whyError } = await supabase.from("activities").insert({
+        activity_type: "home_value_request_received", title: "No automated home value — prepare it",
+        description: `${propertyAddress}: ${noValueReason}`, contact_id: contactId, agent_id: resolvedAgentId,
+        brokerage_id: resolvedBrokerageId, entity_type: "contact", status: "pending", priority: "high",
+      })
+      if (whyError) console.error("[home-value] the no-value reason was not recorded as an activity:", whyError.message)
+    }
 
     // Step 8: EMIT HOME_VALUE_CONTACT_CREATED kernel event
     // Audit row + reactor (integrator, 2026-09-03 — was a bare insert; the
@@ -623,7 +652,8 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       contactId,
       metadata: {
         request_id: valuationRequest.id,
-        estimated_value: aiValuation.estimated_value_mid,
+        estimated_value: aiValuation?.estimated_value_mid ?? null,
+        ...(noValueReason ? { valuation_unavailable: noValueReason } : {}),
         property_address: propertyAddress,
       },
     })
@@ -638,7 +668,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
         brokerage_id: resolvedBrokerageId,
         type: "home_value_lead",
         title: "New Home Value Request",
-        body: `${firstName} ${lastName} requested a home value for ${propertyAddress}, ${city || zipCode}. Timeline: ${qualificationData?.sellTimeline ?? "unknown"}. Motivation: ${qualificationData?.motivation ?? "unknown"}. Review and start a drip campaign.`,
+        body: `${firstName} ${lastName} requested a home value for ${propertyAddress}, ${city || zipCode}. Timeline: ${qualificationData?.sellTimeline ?? "unknown"}. Motivation: ${qualificationData?.motivation ?? "unknown"}. ${noValueReason ? "No automated value was available: prepare it for them." : "Review and start a drip campaign."}`,
         entity_type: "contact",
         entity_id: contactId,
         priority: "high",
@@ -654,7 +684,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     // Both are driven off `storedEstimate` (the row as written) and both offer
     // the ≥7-day listing appointment. Neither is allowed to break the
     // submission: the seller already has their result page either way.
-    await deliverHomeValueReport({
+    if (storedEstimate) await deliverHomeValueReport({
       supabase,
       brokerageId: resolvedBrokerageId,
       contactId,
@@ -724,7 +754,8 @@ async function findUnexpiredEstimate(
     // Only a real valuation is reused. The sqft_regional_average fallback is the submitter's own square feet times a flat rate
     // (written when the comps lookup fails or is budget-blocked): reusing it would serve one visitor's guess — or a hostile
     // one — to the next person who asks about that home for 30 days.
-    .eq("methodology", "ai_cma")
+    // The one list the report reads too.
+    .in("methodology", AUTOMATED_ESTIMATE_METHODS)
     .gt("expires_at", new Date().toISOString())
   if (houseNumber) query = query.ilike("property_address", `%${houseNumber}%`)
   const { data, error } = await query.order("generated_at", { ascending: false }).limit(200)
@@ -958,11 +989,13 @@ export async function getHomeValueResult(requestId: string) {
       )
     `)
     .eq("valuation_request_id", requestId)
-    .single()
+    .order("generated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
 
-  if (error || !estimate) {
-    return { success: false, error: "Estimate not found" }
-  }
+  if (error) return { success: false, error: "Estimate not found" }
+  // No estimate, or only a legacy flat-rate one: the request is real and no figure is shown.
+  if (!estimate || estimate.methodology === "sqft_regional_average") return homeValuePending(supabase, requestId)
 
   // If agent slug, fetch agent info
   let agent = null
@@ -1037,6 +1070,30 @@ export async function getHomeValueResult(requestId: string) {
     // WAVE 156 (156I r3, directive row 4): the tenant's PUBLISHED seller net-sheet calculator (lane 156H's artifact), when one
     // exists — the page links it; none published → null, and nothing new is offered (never default-rate math).
     sellerNetCalculator: await publishedSellerNetCalculator(supabase, vr?.brokerage_id ?? null),
+  }
+}
+
+/** A request with no value to show: who will prepare it, and nothing that looks like a number. */
+async function homeValuePending(supabase: ReturnType<typeof createServiceClient>, requestId: string) {
+  const { data: request, error } = await supabase.from("valuation_requests")
+    .select("property_address, brokerage_id, contact_id, agent_id, ref_agent_slug").eq("id", requestId).maybeSingle()
+  if (error || !request) return { success: false as const, error: "Estimate not found" }
+  const [agentRead, contactRead] = await Promise.all([
+    request.agent_id ? supabase.from("agents").select("users(first_name)").eq("id", request.agent_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    request.contact_id ? supabase.from("contacts").select("first_name, last_name").eq("id", request.contact_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+  ])
+  if (agentRead.error || contactRead.error) console.error("[home-value] pending-result name read refused:", agentRead.error?.message ?? contactRead.error?.message)
+  const contact = contactRead.data as { first_name?: string | null; last_name?: string | null } | null
+  return {
+    success: true as const,
+    requestId,
+    estimate: null,
+    pendingLine: `${firstNameOf(agentRead.data) || "Your agent"} will prepare your value.`,
+    propertyAddress: (request.property_address as string | null) ?? "your home",
+    agentSlug: (request.ref_agent_slug as string | null) ?? null,
+    brokerageId: (request.brokerage_id as string | null) ?? null,
+    contactId: (request.contact_id as string | null) ?? null,
+    contactName: [contact?.first_name, contact?.last_name].filter(Boolean).join(" ") || null,
   }
 }
 
@@ -1126,19 +1183,12 @@ async function resolveMarketTrend(
  * builder already use. This lane now uses it too, so there is one valuation
  * method in the product instead of two.
  *
- * When no comps come back the range would be zero, so we fall back to sqft × ONE
- * flat rate — the SAME arithmetic as before, but returned with comps: [] and
- * methodology:'sqft_regional_average' so the record says what it is. Wave 160
- * (Batch 0, truth before features): the homeowner's sentence used to call that
- * flat $200 a "regional average", and the comment called it regional too. No
- * area's sales produced it, so the words now say it is a flat starting rate.
+ * When no comps come back, THE ONE valuation capability is asked (requestPropertyValuation, lib/avm/provider-chain.ts —
+ * architectural law 3). When it does not answer either, there is NO number: the homeowner is told the agent will prepare the
+ * value, and the reason is recorded.
+ * TOMBSTONE (§1.3, wave 160 F6, integrator ruling: never show a flat-rate figure): the square-feet × $200 fallback, its
+ * constant and its narrative lived here. Survivor: lib/avm/provider-chain.ts:requestPropertyValuation.
  */
-/** The one flat rate the no-comps fallback multiplies by. It is a national starting point, not a figure from any area's
- *  sales, and every sentence a homeowner reads about it says so (FLAT_RATE_NARRATIVE). */
-const FLAT_STARTING_RATE_PER_SQFT = 200
-const FLAT_RATE_NARRATIVE =
-  "We could not find enough recent sales of homes like yours nearby to build a comparative market analysis, so this range is only a starting point: your square footage times a flat $200 per square foot. That rate does not come from sales in your area, and it does not account for your home's condition, upgrades, lot or location within the neighborhood. A local agent can walk the property and give you a figure grounded in real recent sales."
-
 async function generateAIValuation(propertyData: {
   propertyAddress: string
   city: string
@@ -1154,7 +1204,7 @@ async function generateAIValuation(propertyData: {
   contactId?: string | null
   agentUserId?: string | null
   supabase: ReturnType<typeof createServiceClient>
-}): Promise<AIValuationResponse> {
+}): Promise<{ ok: true; estimate: AIValuationResponse } | { ok: false; reason: string }> {
   const marketTrend = await resolveMarketTrend(propertyData.supabase, {
     zipCode: propertyData.zipCode,
     city: propertyData.city,
@@ -1209,7 +1259,7 @@ async function generateAIValuation(propertyData: {
       }
     })
 
-    return {
+    return { ok: true, estimate: {
       estimated_value_low: cma.estimatedValueLow,
       estimated_value_mid: cma.estimatedValueMid,
       estimated_value_high: cma.estimatedValueHigh,
@@ -1219,30 +1269,34 @@ async function generateAIValuation(propertyData: {
       ai_narrative: [cma.aiNarrative, ...cma.disclaimers].filter(Boolean).join("\n\n"),
       comps,
       methodology: "ai_cma",
-    }
+    } }
   } catch (error) {
-    console.error("[home-value] CMA unavailable, falling back to the flat sqft rate:", error)
-    // No comparable sales could be sourced. Same arithmetic as before — sqft ×
-    // one flat rate that no local sale produced — but returned with NO comps and labelled
-    // sqft_regional_average, because calling this a CMA on the stored record
-    // was the lie that let three invented sales reach a homeowner's screen.
-    // confidence_score is 35, not the old 60: this is the weakest method we
-    // have, and the number should say so.
-    const pricePerSqft = FLAT_STARTING_RATE_PER_SQFT
-    const baseValue = propertyData.squareFeet * pricePerSqft
-
-    return {
-      estimated_value_low: Math.round(baseValue * 0.9),
-      estimated_value_mid: Math.round(baseValue),
-      estimated_value_high: Math.round(baseValue * 1.1),
-      confidence_score: 35,
-      market_trend: marketTrend,
-      ai_narrative:
-        FLAT_RATE_NARRATIVE,
-      comps: [],
-      methodology: "sqft_regional_average",
-    }
+    console.error("[home-value] comparable-sales analysis unavailable:", error instanceof Error ? error.message : String(error))
   }
+
+  const { requestPropertyValuation } = await import("@/lib/avm/provider-chain")
+  const outcome = await requestPropertyValuation({
+    brokerageId: propertyData.brokerageId,
+    address: [propertyData.propertyAddress, propertyData.city, `${propertyData.state} ${propertyData.zipCode}`.trim()].filter(Boolean).join(", "),
+    contactId: propertyData.contactId ?? null,
+    systemSource: "home_value_request",
+  })
+  const v = outcome.valuation
+  if (!v || !(v.value > 0) || !v.rangeLow || !v.rangeHigh) {
+    const why = v ? `${v.source} published no value range` : outcome.skipped.map((x) => `${x.provider}: ${x.reason}`).join("; ") || outcome.rentcastMiss || "no provider answered"
+    return { ok: false, reason: `no comparable sales and no automated valuation (${why})`.slice(0, 400) }
+  }
+  const dated = new Date(v.fetchedAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
+  return { ok: true, estimate: {
+    estimated_value_low: Math.round(v.rangeLow),
+    estimated_value_mid: Math.round(v.value),
+    estimated_value_high: Math.round(v.rangeHigh),
+    confidence_score: Math.round(v.confidence * 100),
+    market_trend: marketTrend,
+    ai_narrative: `This is an automated valuation model's estimate, dated ${dated}. It is not an appraisal, and no one has walked the property.`,
+    comps: [],
+    methodology: v.source,
+  } }
 }
 
 // ============================================================================
@@ -1265,11 +1319,8 @@ async function generateAIValuation(propertyData: {
 
 export interface AgentSlotOption {
   id: string
-  userId: string
   firstName: string
   lastName: string
-  phone: string | null
-  email: string | null
   profileImageUrl: string | null
   slots: Array<{ startAt: string; endAt: string; label: string }>
 }
@@ -1285,176 +1336,187 @@ export interface AgentSlotOption {
  * scheduleSellerListingAppointment refuses below, so the seller is never shown a
  * time the server will turn down.
  */
+// THE ONE SLOT RULE (wave 160 F6): what is offered and what may be booked come from this one read, for ONE agent. It refuses
+// when the agent's own calendar cannot be read (not connected, expired, refused or failed) — an unreadable calendar is busy,
+// never free. 1-hour slots on the hour in the appointment's zone, inside the agent's working hours, clear of every live OS
+// event and every external busy window.
+type SlotAgent = { id: string; user_id: string | null }
+type OfferedSlots =
+  | { ok: true; slots: Array<{ startAt: string; endAt: string; label: string }> }
+  | { ok: false; why: "calendar" | "read" }
+
+const reachOut = (firstName: string | null) => `Thanks — ${firstName || "your agent"} will reach out to set a time.`
+const firstNameOf = (row: unknown): string | null => {
+  const u = (row as { users?: unknown } | null)?.users
+  return ((Array.isArray(u) ? u[0] : u) as { first_name?: string | null } | null | undefined)?.first_name ?? null
+}
+
+async function readOfferedSlots(
+  svc: ReturnType<typeof createServiceClient>, brokerageId: string, agent: SlotAgent, zone: string, earliest: Date, windowDays: number,
+): Promise<OfferedSlots> {
+  const now = new Date()
+  const windowEnd = new Date(now.getTime() + windowDays * 86_400_000)
+  if (!agent.user_id) return { ok: false, why: "calendar" }
+
+  const [eventsRes, ownedRes, configRes] = await Promise.all([
+    svc.from("calendar_events").select("start_at, end_at, status")
+      .eq("entity_type", "agent").eq("entity_id", agent.id)
+      .gte("start_at", new Date(now.getTime() - 86_400_000).toISOString()).lte("start_at", windowEnd.toISOString()),
+    svc.from("calendar_events").select("start_at, end_at, status").eq("brokerage_id", brokerageId).eq("agent_user_id", agent.user_id)
+      .gte("start_at", new Date(now.getTime() - 86_400_000).toISOString()).lte("start_at", windowEnd.toISOString()),
+    svc.from("home_value_page_configs").select("working_hours, show_scheduler").eq("agent_id", agent.id).eq("brokerage_id", brokerageId).maybeSingle(),
+  ])
+  // A refused read resolves as "nothing is booked" — offer nothing instead.
+  if (eventsRes.error || ownedRes.error || configRes.error) {
+    console.error("[home-value] slot read refused:", eventsRes.error?.message ?? ownedRes.error?.message ?? configRes.error?.message)
+    return { ok: false, why: "read" }
+  }
+  const config = configRes.data as { working_hours?: WorkingHourSlot[] | null; show_scheduler?: boolean | null } | null
+  if (config?.show_scheduler === false) return { ok: true, slots: [] }
+
+  let external: { ok: boolean; busy: Array<{ start: number; end: number }> } = { ok: false, busy: [] }
+  try {
+    const { getBusyViaPersonal } = await import("@/lib/providers/calendar/personal-calendar")
+    const read = await getBusyViaPersonal(agent.user_id, { startDate: now.toISOString(), endDate: windowEnd.toISOString() })
+    if (read?.success) external = { ok: true, busy: read.busy }
+  } catch (e) {
+    console.error("[home-value] external calendar read threw:", e instanceof Error ? e.message : String(e))
+  }
+  if (!external.ok) return { ok: false, why: "calendar" }
+
+  const busy = [
+    ...external.busy,
+    ...([...(eventsRes.data ?? []), ...(ownedRes.data ?? [])] as Array<{ start_at: string; end_at: string | null; status?: string | null }>)
+      .filter((e) => e.status !== "cancelled")
+      .map((e) => ({ start: Date.parse(e.start_at), end: e.end_at ? Date.parse(e.end_at) : Date.parse(e.start_at) + 3_600_000 })),
+  ]
+  const hours = config?.working_hours ?? [1, 2, 3, 4, 5].map((day) => ({ day, start_hour: 9, end_hour: 17 }))
+  const slots: Array<{ startAt: string; endAt: string; label: string }> = []
+  for (let offset = 0; offset <= windowDays; offset++) {
+    const day = new Date(now.getTime() + offset * 86_400_000).toLocaleDateString("en-CA", { timeZone: zone })
+    const dow = new Date(`${day}T12:00:00Z`).getUTCDay()
+    for (const range of hours.filter((h) => h.day === dow)) {
+      for (let h = range.start_hour; h < range.end_hour; h++) {
+        const startAt = zonedWallTimeToInstant(`${day}T${String(h).padStart(2, "0")}:00`, zone)
+        if (!startAt) continue
+        const start = Date.parse(startAt), end = start + 3_600_000
+        if (start < earliest.getTime() || busy.some((b) => start < b.end && end > b.start)) continue
+        slots.push({
+          startAt, endAt: new Date(end).toISOString(),
+          label: new Date(start).toLocaleString("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short" }),
+        })
+      }
+    }
+  }
+  return { ok: true, slots: slots.sort((x, y) => x.startAt.localeCompare(y.startAt)) }
+}
+
+/** The agent is told once a day that a homeowner could not be offered a time because their calendar cannot be read. */
+async function noteCalendarUnreadable(svc: ReturnType<typeof createServiceClient>, brokerageId: string, agentUserId: string | null, contactId: string | null): Promise<void> {
+  if (!agentUserId) return
+  let who = "A homeowner"
+  if (contactId) {
+    const { data: c, error: cError } = await svc.from("contacts").select("first_name, last_name").eq("id", contactId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (cError) console.error("[home-value] waiting homeowner unreadable:", cError.message)
+    else who = [c?.first_name, c?.last_name].filter(Boolean).join(" ") || who
+  }
+  const today = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`
+  const { data: told, error: toldError } = await svc.from("notifications").select("id, body")
+    .eq("user_id", agentUserId).eq("brokerage_id", brokerageId).eq("type", "calendar_unreadable").gte("created_at", today).limit(1)
+  if (toldError) return
+  const first = (told ?? [])[0] as { id: string; body: string | null } | undefined
+  if (first) {
+    // One notice a day; every homeowner waiting is named on it.
+    if ((first.body ?? "").includes(who)) return
+    const { error: nameError } = await svc.from("notifications").update({ body: `${first.body ?? ""} Also waiting: ${who}.`, is_read: false }).eq("id", first.id).eq("brokerage_id", brokerageId)
+    if (nameError) console.error("[home-value] waiting homeowner not added to the notice:", nameError.message)
+    return
+  }
+  const { error } = await svc.from("notifications").insert({
+    user_id: agentUserId, brokerage_id: brokerageId, type: "calendar_unreadable",
+    title: "A homeowner is waiting for a time — check your calendar",
+    body: `Waiting for a time: ${who}. Your calendar couldn't be read, so no times were offered. Check it in Settings → Connections and reach out to them.`,
+    priority: "high", is_read: false, channel: "in_app",
+  })
+  if (error) console.error("[home-value] calendar notice write failed:", error.message)
+}
+
+/** The request's agent can take no booking (inactive or none): the lead desk is told once per request. */
+async function askLeadDesk(svc: ReturnType<typeof createServiceClient>, brokerageId: string, requestId: string): Promise<boolean> {
+  const { data: told, error: toldError } = await svc.from("notifications").select("id")
+    .eq("brokerage_id", brokerageId).eq("type", "home_value_needs_agent").eq("entity_id", requestId).limit(1)
+  if (toldError) return false
+  if ((told?.length ?? 0) > 0) return true
+  const { LEAD_DESK_USER_TYPES } = await import("@/lib/auth/lead-visibility")
+  const { data: desk, error: deskError } = await svc.from("users").select("id").eq("brokerage_id", brokerageId).in("user_type", [...LEAD_DESK_USER_TYPES]).limit(5)
+  if (deskError || !desk?.length) return false
+  const { error } = await svc.from("notifications").insert((desk as Array<{ id: string }>).map((u) => ({
+    user_id: u.id, brokerage_id: brokerageId, type: "home_value_needs_agent", entity_type: "valuation_request", entity_id: requestId,
+    title: "A homeowner needs an agent to set a time", body: "Their home value page's agent cannot take the booking. Assign someone to reach out.",
+    priority: "high", is_read: false, channel: "in_app",
+  })))
+  if (error) console.error("[home-value] lead desk notice write failed:", error.message)
+  return !error
+}
+
+/**
+ * getListingAppointmentSlots — THE ONE bookable meeting in the home-value lane.
+ *
+ * "both the email and the portal will be given a way to schedule a listing
+ *  appotintment ... which needs to be atleast 7 days out", and "the 7 day floor is
+ *  only for listing appointments (also called home value appointments)".
+ *
+ * PUBLIC lane (result page and portal, no agent session). Bound to ONE valuation request of this brokerage and that request's
+ * ONE agent (wave 160 F6: it listed up to ten agents' open hours, with their email and phone, to anyone with a brokerage id),
+ * capped like every other public door. Nothing returned names an email, a phone or a user id.
+ */
 export async function getListingAppointmentSlots(
   brokerageId: string,
+  requestId: string,
 ): Promise<{ success: boolean; agents?: AgentSlotOption[]; error?: string }> {
-  // PUBLIC lane — the result page and the portal both reach this without an
-  // agent session. Tenant scope is the explicit brokerage_id filter below.
   const supabase = createServiceClient()
+  const unavailable = { success: false as const, error: "Scheduling is unavailable right now." }
+  const door = await decidePublicDoor({
+    surface: "home-value-slots",
+    callerKey: await publicCallerIp(),
+    cap: HOME_VALUE_PUBLIC_CAP,
+    optIn: async () => {
+      const { data, error } = await supabase.from("valuation_requests").select("id").eq("id", requestId).eq("brokerage_id", brokerageId).maybeSingle()
+      return !error && data ? { brokerageId, basis: "home_value_request" } : null
+    },
+  })
+  if (!door.allowed) return unavailable
 
-  // The floor is seven FULL days in the appointment's zone (wave 157, lane 157M.1 — the one policy), so the window has to
-  // run past it to show anything — the lead time plus a fortnight of choices. The zone is the brokerage's market (its
-  // state), the SAME zone scheduleSellerListingAppointment judges the booking in, so an offered slot is never refused.
-  const { data: brkRow, error: brkErr } = await supabase.from("brokerages").select("state").eq("id", brokerageId).maybeSingle()
-  if (brkErr) {
-    console.error("[home-value] brokerage read refused:", brkErr.message)
-    return { success: false, error: "Scheduling is unavailable right now." }
-  }
-  const slotZone = resolveListingAppointmentTimeZone({ brokerageState: (brkRow as { state?: string | null } | null)?.state ?? null }).zone
-  const opts = {
-    earliest: earliestListingAppointmentAt(new Date(), slotZone),
-    windowDays: LISTING_APPOINTMENT_MIN_LEAD_DAYS + 15,
-  }
-
-  // Fetch all active agents for this brokerage
-  const { data: agents, error: agentsError } = await supabase
-    .from("agents")
-    .select("id, user_id, phone_mobile, profile_image_url, brokerage_id, users(first_name, last_name, email)")
-    .eq("brokerage_id", brokerageId)
-    .eq("is_active", true)
-    .limit(10)
-
-  if (agentsError) {
-    console.error("[home-value] agent slot read refused:", agentsError.message)
-    return { success: false, error: "Scheduling is unavailable right now." }
-  }
-  if (!agents?.length) {
-    return { success: false, error: "No agents available" }
-  }
-
-  const now = new Date()
-  const earliestSlot = opts.earliest
-  const windowEnd = new Date(now.getTime() + opts.windowDays * 24 * 60 * 60 * 1000)
-
-  const agentIds = agents.map((a) => a.id)
-
-  // Fetch existing calendar events and agent page configs in parallel
-  const [eventsRes, configsRes] = await Promise.all([
-    supabase
-      .from("calendar_events")
-      .select("entity_id, start_at, end_at")
-      .in("entity_id", agentIds)
-      .eq("entity_type", "agent")
-      .gte("start_at", now.toISOString())
-      .lte("start_at", windowEnd.toISOString()),
-    supabase
-      .from("home_value_page_configs")
-      .select("agent_id, working_hours, show_scheduler")
-      .in("agent_id", agentIds),
+  const [{ data: request, error: requestError }, { data: brkRow, error: brkErr }] = await Promise.all([
+    supabase.from("valuation_requests").select("agent_id, contact_id").eq("id", requestId).eq("brokerage_id", brokerageId).maybeSingle(),
+    supabase.from("brokerages").select("state").eq("id", brokerageId).maybeSingle(),
   ])
-
-  // A refused conflict read resolves as "nothing is booked" and would offer
-  // times the agent is already in. Refuse to offer anything instead.
-  if (eventsRes.error) {
-    console.error("[home-value] calendar conflict read refused:", eventsRes.error.message)
-    return { success: false, error: "Scheduling is unavailable right now." }
-  }
-  if (configsRes.error) {
-    console.error("[home-value] scheduler config read refused:", configsRes.error.message)
-    return { success: false, error: "Scheduling is unavailable right now." }
-  }
-
-  const bookedByAgent: Record<string, Array<{ start: Date; end: Date }>> = {}
-  for (const ev of eventsRes.data ?? []) {
-    if (!bookedByAgent[ev.entity_id]) bookedByAgent[ev.entity_id] = []
-    // end_at is nullable; a start-only event still blocks its hour.
-    const start = new Date(ev.start_at)
-    const end = ev.end_at ? new Date(ev.end_at) : new Date(start.getTime() + 60 * 60 * 1000)
-    bookedByAgent[ev.entity_id].push({ start, end })
+  if (requestError || brkErr || !request) return unavailable
+  const agentId = (request as { agent_id?: string | null }).agent_id ?? null
+  const { data: agent, error: agentError } = agentId
+    ? await supabase.from("agents").select("id, user_id, profile_image_url, is_active, users(first_name, last_name)").eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
+    : { data: null, error: null }
+  if (agentError) return unavailable
+  const row = agent as { id: string; user_id: string | null; profile_image_url: string | null; is_active: boolean | null; users?: unknown } | null
+  if (!row || row.is_active === false) {
+    return { success: false, error: (await askLeadDesk(supabase, brokerageId, requestId)) ? "Thanks — your brokerage has been asked to have someone reach out to set a time." : unavailable.error }
   }
 
-  // Map agent_id -> working_hours config (fall back to Mon-Fri 9-17 if no config)
-  const DEFAULT_HOURS: WorkingHourSlot[] = [
-    { day: 1, start_hour: 9, end_hour: 17 },
-    { day: 2, start_hour: 9, end_hour: 17 },
-    { day: 3, start_hour: 9, end_hour: 17 },
-    { day: 4, start_hour: 9, end_hour: 17 },
-    { day: 5, start_hour: 9, end_hour: 17 },
-  ]
-  const configByAgent: Record<string, { hours: WorkingHourSlot[]; showScheduler: boolean }> = {}
-  for (const c of configsRes.data ?? []) {
-    configByAgent[c.agent_id] = {
-      hours: (c.working_hours as WorkingHourSlot[]) ?? DEFAULT_HOURS,
-      showScheduler: c.show_scheduler ?? true,
-    }
+  // The floor is seven FULL days in the appointment's zone (the one policy), so the window runs past it. The zone is the
+  // brokerage's market (its state), the SAME zone the booking is judged in, so an offered slot is never refused.
+  const zone = resolveListingAppointmentTimeZone({ brokerageState: (brkRow as { state?: string | null } | null)?.state ?? null }).zone
+  const offered = await readOfferedSlots(supabase, brokerageId, row, zone, earliestListingAppointmentAt(new Date(), zone), LISTING_APPOINTMENT_MIN_LEAD_DAYS + 15)
+  if (!offered.ok) {
+    if (offered.why === "read") return unavailable
+    await noteCalendarUnreadable(supabase, brokerageId, row.user_id, (request as { contact_id?: string | null }).contact_id ?? null)
+    return { success: false, error: reachOut(firstNameOf(row)) }
   }
-
-  // Generate 1-hour slots within agent-defined working hours, no earlier than
-  // `earliestSlot` — the SAME boundary the booking action enforces server-side.
-  function generateSlots(agentId: string): Array<{ startAt: string; endAt: string; label: string }> {
-    const slots: Array<{ startAt: string; endAt: string; label: string }> = []
-    const booked = bookedByAgent[agentId] ?? []
-    const agentConfig = configByAgent[agentId]
-
-    // Skip scheduler-disabled agents
-    if (agentConfig && agentConfig.showScheduler === false) return []
-
-    const hours = agentConfig?.hours ?? DEFAULT_HOURS
-    // Build a fast lookup: day -> [{start_hour, end_hour}]
-    const hoursByDay: Record<number, Array<{ start: number; end: number }>> = {}
-    for (const h of hours) {
-      if (!hoursByDay[h.day]) hoursByDay[h.day] = []
-      hoursByDay[h.day].push({ start: h.start_hour, end: h.end_hour })
-    }
-
-    for (let dayOffset = 0; dayOffset <= opts.windowDays; dayOffset++) {
-      const d = new Date(now)
-      d.setDate(d.getDate() + dayOffset)
-      d.setHours(0, 0, 0, 0)
-      const dow = d.getDay()
-      const dayRanges = hoursByDay[dow]
-      if (!dayRanges?.length) continue
-
-      for (const range of dayRanges) {
-        for (let h = range.start; h < range.end; h++) {
-          const slotStart = new Date(d)
-          slotStart.setHours(h, 0, 0, 0)
-          const slotEnd = new Date(slotStart)
-          slotEnd.setHours(h + 1)
-
-          // The lead-time floor for THIS appointment kind.
-          if (slotStart < earliestSlot) continue
-
-          const conflict = booked.some((b) => slotStart < b.end && slotEnd > b.start)
-          if (!conflict) {
-            slots.push({
-              startAt: slotStart.toISOString(),
-              endAt: slotEnd.toISOString(),
-              label: slotStart.toLocaleString("en-US", {
-                weekday: "short",
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-                hour12: true,
-              }),
-            })
-          }
-          if (slots.length >= 20) break
-        }
-        if (slots.length >= 20) break
-      }
-      if (slots.length >= 20) break
-    }
-    return slots
+  if (offered.slots.length === 0) return { success: false, error: reachOut(firstNameOf(row)) }
+  const user = (Array.isArray(row.users) ? row.users[0] : row.users) as { first_name?: string | null; last_name?: string | null } | null
+  return {
+    success: true,
+    agents: [{ id: row.id, firstName: user?.first_name ?? "", lastName: user?.last_name ?? "", profileImageUrl: row.profile_image_url ?? null, slots: offered.slots.slice(0, 20) }],
   }
-
-  const result = agents.map((agent) => {
-    const user = Array.isArray(agent.users) ? agent.users[0] : (agent.users as any)
-    return {
-      id: agent.id,
-      userId: agent.user_id,
-      firstName: user?.first_name ?? "",
-      lastName: user?.last_name ?? "",
-      phone: agent.phone_mobile ?? null,
-      email: user?.email ?? null,
-      profileImageUrl: agent.profile_image_url ?? null,
-      slots: generateSlots(agent.id),
-    }
-  }).filter((a) => a.slots.length > 0)
-
-  if (result.length === 0) return { success: false, error: "No agents available" }
-  return { success: true, agents: result }
 }
 
 // ============================================================================
@@ -1484,9 +1546,9 @@ export async function scheduleSellerListingAppointment(args: {
   endAt: string // ISO
   propertyAddress: string
   contactName: string
+  /** The valuation request this booking answers; without it, the contact's newest one. */
+  requestId?: string
 }): Promise<{ success: boolean; calendarEventId?: string; error?: string; sellerIntakeToken?: string | null }> {
-  const eventTitle = `Listing Appointment — ${args.propertyAddress}`
-
   // PUBLIC lane: the caller is an unauthenticated seller (result page) or a
   // portal contact. Every id it hands us is therefore UNTRUSTED.
   const supabase = createServiceClient()
@@ -1517,58 +1579,58 @@ export async function scheduleSellerListingAppointment(args: {
   // ── TENANCY. The service client bypasses RLS, so the ids in the payload are
   // verified against the brokerage before anything is written. Without this a
   // caller could book on any agent in any tenant on behalf of any contact.
-  const [agentCheck, contactCheck] = await Promise.all([
+  const [agentCheck, contactCheck, requestCheck] = await Promise.all([
     supabase
       .from("agents")
-      .select("id, user_id")
+      .select("id, user_id, users(first_name)")
       .eq("id", args.agentId)
       .eq("brokerage_id", args.brokerageId)
+      .eq("is_active", true)
       .maybeSingle(),
     supabase
       .from("contacts")
-      .select("id")
+      .select("id, first_name, last_name")
       .eq("id", args.contactId)
       .eq("brokerage_id", args.brokerageId)
       .maybeSingle(),
+    (args.requestId
+      ? supabase.from("valuation_requests").select("property_address, agent_id").eq("id", args.requestId)
+      : supabase.from("valuation_requests").select("property_address, agent_id"))
+      .eq("contact_id", args.contactId)
+      .eq("brokerage_id", args.brokerageId)
+      .order("submitted_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ])
-  if (agentCheck.error || contactCheck.error) {
+  if (agentCheck.error || contactCheck.error || requestCheck.error) {
     console.error(
       "[home-value] booking identity check refused:",
-      agentCheck.error?.message ?? contactCheck.error?.message,
+      agentCheck.error?.message ?? contactCheck.error?.message ?? requestCheck.error?.message,
     )
     return { success: false, error: "Booking is unavailable right now. Please try again." }
   }
-  if (!agentCheck.data || !contactCheck.data) {
+  // THE REQUEST'S AGENT ONLY (wave 160 F6): this public door books the agent the home-value request was assigned to.
+  if (!agentCheck.data || !contactCheck.data || (requestCheck.data as { agent_id?: string | null } | null)?.agent_id !== args.agentId) {
     return { success: false, error: "We couldn't match that agent and contact. Please reload and try again." }
   }
   const agentUserId: string | null = agentCheck.data.user_id ?? null
+  // THE RECORD'S NAMES, NOT THE POSTED WORDS (wave 160 F6): these two strings are shown to the agent and stamped on their
+  // calendar, and this door is public. The posted values are only a fallback when the record holds none.
+  const contact = contactCheck.data as { first_name?: string | null; last_name?: string | null }
+  const contactName = [contact.first_name, contact.last_name].filter(Boolean).join(" ") || "A homeowner"
+  const propertyAddress = (requestCheck.data as { property_address?: string | null } | null)?.property_address || args.propertyAddress
+  const eventTitle = `Listing Appointment — ${propertyAddress}`
 
-  // Double-check the slot is still free. end_at is nullable on calendar_events,
-  // so an event with no end would fall out of a `.gt("end_at", …)` filter —
-  // fetch this agent's overlapping window and compare in code.
-  const { data: sameDayEvents, error: conflictError } = await supabase
-    .from("calendar_events")
-    .select("id, start_at, end_at")
-    .eq("entity_type", "agent")
-    .eq("entity_id", args.agentId)
-    .gte("start_at", new Date(start.getTime() - 24 * 60 * 60 * 1000).toISOString())
-    .lte("start_at", args.endAt)
-
-  if (conflictError) {
-    // A refused conflict read resolves as "nothing booked" and would double-book
-    // the agent. Refuse the booking instead.
-    console.error("[home-value] booking conflict read refused:", conflictError.message)
-    return { success: false, error: "Booking is unavailable right now. Please try again." }
+  // THE TIME MUST BE ONE WE WOULD OFFER NOW (wave 160 F6): the same read that builds the offered list — the agent's own
+  // calendar, their working hours and every live event. A posted time off the grid or over another booking is refused.
+  const offered = await readOfferedSlots(supabase, args.brokerageId, agentCheck.data as SlotAgent, bookingZone.zone, earliestListingAppointmentAt(new Date(), bookingZone.zone), 90)
+  if (!offered.ok) {
+    if (offered.why === "read") return { success: false, error: "Booking is unavailable right now. Please try again." }
+    await noteCalendarUnreadable(supabase, args.brokerageId, agentUserId, args.contactId)
+    return { success: false, error: reachOut(firstNameOf(agentCheck.data)) }
   }
-
-  const conflict = (sameDayEvents ?? []).some((ev) => {
-    const evStart = new Date(ev.start_at)
-    const evEnd = ev.end_at ? new Date(ev.end_at) : new Date(evStart.getTime() + 60 * 60 * 1000)
-    return start < evEnd && end > evStart
-  })
-  if (conflict) {
-    return { success: false, error: "That time slot is no longer available. Please select another." }
-  }
+  const slot = offered.slots.find((o) => o.startAt === start.toISOString())
+  if (!slot) return { success: false, error: "That time slot is no longer available. Please select another." }
 
   // Insert calendar event
   const { data: calEvent, error: calError } = await supabase
@@ -1578,8 +1640,10 @@ export async function scheduleSellerListingAppointment(args: {
       entity_type: "agent",
       entity_id: args.agentId,
       event_type: "listing_appointment",
-      start_at: args.startAt,
-      end_at: args.endAt,
+      // The column is nullable with no default: a blank status is invisible to every `status <> 'cancelled'` read and index.
+      status: "scheduled",
+      start_at: slot.startAt,
+      end_at: slot.endAt,
       is_system_generated: false,
       title: eventTitle,
       // agent_user_id is the USERS id — the column downstream calendar sync and
@@ -1589,8 +1653,8 @@ export async function scheduleSellerListingAppointment(args: {
       metadata: {
         contact_id: args.contactId,
         agent_id: args.agentId,
-        property_address: args.propertyAddress,
-        contact_name: args.contactName,
+        property_address: propertyAddress,
+        contact_name: contactName,
         source: "home_value_page",
         lead_time_policy: listingAppointmentPolicyStamp(leadTime, new Date(), "seller_self_booking"),
       },
@@ -1598,6 +1662,8 @@ export async function scheduleSellerListingAppointment(args: {
     .select("id")
     .single()
 
+  // Two sellers can read the same free slot; the unique live-appointment index (m1603) is the backstop for that race.
+  if (calError?.code === "23505") return { success: false, error: "That time slot is no longer available. Please select another." }
   if (calError || !calEvent) {
     console.error("[home-value] calendar_events insert failed:", calError?.message)
     return { success: false, error: "Failed to book appointment. Please try again." }
@@ -1611,8 +1677,8 @@ export async function scheduleSellerListingAppointment(args: {
     contact_id: args.contactId,
     activity_type: "listing_appointment",
     title: eventTitle,
-    description: `Scheduled by ${args.contactName} via the home value tool.`,
-    scheduled_at: args.startAt,
+    description: `Scheduled by ${contactName} via the home value tool.`,
+    scheduled_at: slot.startAt,
     status: "scheduled",
     priority: "high",
   })
@@ -1622,15 +1688,13 @@ export async function scheduleSellerListingAppointment(args: {
 
   // Notify the agent. notifications.user_id is a USERS id.
   if (agentUserId) {
-    const when = new Date(args.startAt).toLocaleString("en-US", {
-      weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
-    })
+    const when = slot.label
     const { error: notifyError } = await supabase.from("notifications").insert({
       user_id: agentUserId,
       brokerage_id: args.brokerageId,
       type: "appointment_scheduled",
       title: "Listing Appointment Booked",
-      body: `${args.contactName} booked a listing appointment for ${args.propertyAddress} on ${when}.`,
+      body: `${contactName} booked a listing appointment for ${propertyAddress} on ${when}.`,
       entity_type: "contact",
       entity_id: args.contactId,
       priority: "high",

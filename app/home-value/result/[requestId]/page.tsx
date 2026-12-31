@@ -22,6 +22,10 @@ const readHomeValueResult = cache(getHomeValueResult)
 export async function generateMetadata({ params }: { params: Promise<{ requestId: string }> }) {
   const { requestId } = await params
   const result = await readHomeValueResult(requestId)
+  if (result.success && "pendingLine" in result) {
+    const pendingBrand = (await getHomeValueConsentBrand({ agentSlug: result.agentSlug, brokerageId: result.brokerageId })).brandName
+    return { ...tenantPageMetadata("Your Home Value Request", pendingBrand === "our brokerage" ? null : pendingBrand, "Your home value request."), robots: { index: false, follow: false } }
+  }
   if (!result.success || !result.estimate) return { ...tenantPageMetadata("Estimate not found", null), robots: { index: false, follow: false } }
   const agentSlug = (result.estimate.propertyDetails as { ref_agent_slug?: string | null } | null)?.ref_agent_slug ?? null
   const { brandName } = await getHomeValueConsentBrand({ agentSlug, brokerageId: result.brokerageId ?? null })
@@ -41,6 +45,18 @@ export default async function HomeValueResultPage({ params, searchParams }: Page
   const intakeToken = typeof rawIntake === "string" && /^[A-Za-z0-9_-]{20,64}$/.test(rawIntake) ? rawIntake : null
 
   const result = await readHomeValueResult(requestId)
+
+  if (result.success && "pendingLine" in result) {
+    return (
+      <main className="mx-auto max-w-2xl space-y-6 px-4 py-10">
+        <h1 className="text-2xl font-bold text-foreground">{result.propertyAddress}</h1>
+        <p className="text-base text-foreground">{result.pendingLine}</p>
+        {result.brokerageId && result.contactId && (
+          <ListingAppointmentCard brokerageId={result.brokerageId} requestId={requestId} contactId={result.contactId} propertyAddress={result.propertyAddress} contactName={result.contactName ?? "Homeowner"} intakeToken={intakeToken} />
+        )}
+      </main>
+    )
+  }
 
   if (!result.success || !result.estimate) {
     notFound()
@@ -187,6 +203,7 @@ export default async function HomeValueResultPage({ params, searchParams }: Page
         {brokerageId && contactId ? (
           <ListingAppointmentCard
             brokerageId={brokerageId}
+            requestId={requestId}
             contactId={contactId}
             propertyAddress={estimate.propertyAddress}
             contactName={homeownerName}

@@ -50,8 +50,10 @@ export async function createSocialPostDraft(
     content: params.content,
     brokerageId: actor.brokerageId,
     authorUserId: actor.userId,
+    listingId: params.linkedListingId ?? null,
     contentType: (params.contentType as never) ?? ("social_post" as never),
     platforms: params.platforms,
+    mediaUrls: params.mediaUrls ?? null,
   })
 
   const row = {
@@ -67,7 +69,8 @@ export async function createSocialPostDraft(
     listing_id: params.linkedListingId ?? null,
     social_account_id: params.socialAccountId ?? null,
     ai_generated: params.generatedByAi ?? false,
-    post_brief: params.aiPrompt ?? null,
+    // The "state rules not on file" advisory travels with the draft so the approver reads it (post_brief is TEXT).
+    post_brief: gate.advisories?.length ? JSON.stringify({ prompt: params.aiPrompt ?? null, state_advisories: gate.advisories }) : params.aiPrompt ?? null,
   }
 
   if (!gate.passed) {

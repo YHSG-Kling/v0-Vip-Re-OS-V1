@@ -1331,7 +1331,7 @@ Return ONLY valid JSON with this exact structure (no markdown, no code blocks):
           brokerageDba: b?.dba_name ?? null,
           brokerageLicense: b?.license_number ?? null,
           brokerageLicenseState: b?.license_state ?? null,
-          logoUrl: b?.logo_url ?? null,
+          logoUrl: (await (await import("@/lib/branding/resolve-brand-context")).resolveBrandLogo({ brokerageId })) ?? b?.logo_url ?? null,
           primaryColor: b?.brand_primary_color ?? null,
         },
         spend: { brokerageId, userId, feature: "blog_cover_image", manager: "asset_manager" },

@@ -48,11 +48,53 @@ export function ensureAiDisclosure(firstMessage: string): string {
  *  default). THE one composer both inbound and outbound paths use. */
 export function withAiCallDisclosures(
   firstMessage: string,
-  opts: { recipientPhone?: string | null; recorded?: boolean } = {},
+  opts: { recipientPhone?: string | null; recorded?: boolean; /** composeCallNotice — spoken first. */ notice?: string | null } = {},
 ): string {
   let msg = ensureAiDisclosure(firstMessage)
   if (opts.recorded !== false && !hasRecordingDisclosure(msg)) {
     msg = `${RECORDING_DISCLOSURE}${msg}`
   }
-  return msg
+  return opts.notice && !msg.startsWith(opts.notice) ? `${opts.notice}${msg}` : msg
 }
+
+/** The key that stops calls (wave 160 LP1): spoken in every notice, honoured by both transports. */
+export const OPT_OUT_KEY = "9"
+/** Spoken after any OTHER key press (wave 160 LP1): only the opt-out key acts, and no key ends the call. */
+export const OTHER_KEY_LINE = `I'm still here. Tell me how I can help, or press ${OPT_OUT_KEY} to stop our calls.`
+
+/** PURE: a callback number as it is spoken ("+13055550111" → "305-555-0111"); null when there is none to speak. */
+export function spokenCallbackNumber(phone: string | null | undefined): string | null {
+  const d = String(phone ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "")
+  return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : null
+}
+
+/** PURE: the identification and opt-out every AI call opens with — the business, that the voice is AI, the number, then how
+ *  to stop (wave 160 LP1; 47 CFR 64.1200(b)). The recording and AI notices follow (withAiCallDisclosures), then the greeting. */
+export function composeCallNotice(brokerageName: string | null | undefined, callbackNumber: string | null | undefined): string {
+  const num = spokenCallbackNumber(callbackNumber)
+  return `This is ${brokerageName?.trim() || "your real estate office"}, using an AI-generated voice.${num ? ` Our number is ${num}.` : ""} To stop these calls, say "stop calling" or press ${OPT_OUT_KEY}. `
+}
+
+/** The platform's own line records no tenant opt-out, so a claim of removal is replaced by this (wave 160 LP1). */
+export const PLATFORM_REMOVAL_LINE = "I've noted your request and a team member will confirm it."
+
+/** THE ONE SWITCH of the campaign-drop hold (wave 160 LP1): read by the drop rail and by the held-campaign loop. It changes
+ *  only when the shared toll-free opt-out line (owner approved) is live. */
+export const CAMPAIGN_DROP_HOLD_IN_FORCE: boolean = true
+/** Shown where a campaign voicemail or ringless drop is held (integrator's interim, fail closed): 47 CFR 64.1200(b)(3) asks
+ *  a toll-free number connecting to an opt-out, and the product has none yet. */
+export const CAMPAIGN_VOICEMAIL_HELD = "held: needs a toll-free opt-out line or counsel's answer"
+export const VOICEMAIL_WORDING_HELD = "held: the voicemail wording awaits approval"
+
+/** PURE: the caller objects to the recording (wave 160 LP1). */
+export function objectsToRecording(words: string): boolean {
+  const t = words.replace(/\u2019/g, "'")
+  return /\b(?:(?:stop|turn off|quit) (?:the )?record(?:ing)?|(?:do ?n[o']t|do not) record|(?:i )?(?:do ?n[o']t|do not) (?:want (?:to be|this) |consent to (?:being |this |the )?)record|no recording|i object to (?:the |this |being )?record)/i.test(t)
+    || /\b(?:(?:i am|i'm) not (?:comfortable|ok|okay|happy|fine) (?:with )?(?:being |this (?:call )?being |the |this )?record|(?:i would|i'd) rather not be recorded)/i.test(t)
+}
+/** PURE: a reply of the model's that says recording has stopped. Only honorRecordingObjection may say that. */
+export function claimsRecordingStopped(reply: string | null | undefined): boolean {
+  return /\b(?:i(?:'ve| have|'ll| will)? (?:stop(?:ped)?|turn(?:ed)? off|pause(?:d)?) (?:the )?record|recording (?:is|has been) (?:now )?(?:stopped|off|paused|turned off)|(?:this|the) call is (?:no longer|not) (?:being )?recorded)/i.test(String(reply ?? "").replace(/\u2019/g, "'"))
+}
+export const RECORDING_STOPPED_LINE = "Okay, I've stopped the recording."
+export const RECORDING_STOP_FAILED_LINE = "I couldn't stop the recording just now. You're welcome to hang up, and I've flagged this for a person."

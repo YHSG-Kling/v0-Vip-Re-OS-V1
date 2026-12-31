@@ -16,31 +16,111 @@
 export interface TenantNumberContext {
   brokerageId: string
   agentUserId: string | null
+  /** "" when the tenant has no usable account credential (a released line): it is still the tenant a STOP is owed to. */
   authToken: string
+  /** The seat / team / brokerage connection whose sending number this is, when it is one. */
+  connectionId?: string | null
 }
 
-/** Resolve which tenant owns one of OUR numbers (digits-matched). */
-export async function resolveTenantByOwnNumber(svc: any, phone: string | null | undefined): Promise<TenantNumberContext | null> {
+const PAGE = 500
+/** Every row of one read, paged: a long number history is never cut off. A refused read THROWS. */
+async function everyRow(query: () => any): Promise<any[]> {
+  const out: any[] = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await query().order("id", { ascending: true }).range(from, from + PAGE - 1)
+    if (error) throw new Error(`the number could not be looked up: ${error.message}`)
+    out.push(...(data ?? []))
+    if ((data ?? []).length < PAGE) return out
+  }
+}
+
+async function e164Digits(phone: string | null | undefined): Promise<string | null> {
   // R2C-12 rest (159X3): the ONE stored spelling (lib/ads/connectors/pii.ts normalizePhoneE164), as every writer stores it.
   const { normalizePhoneE164 } = await import("@/lib/ads/connectors/pii")
-  const digits = normalizePhoneE164(phone)
+  return normalizePhoneE164(phone)
+}
+
+/** The Twilio accounts that send from this number now (`current`), or ever did (the history, asked by containment). */
+/** The tenants a STOP to this number is owed to: whoever HOLDS it now; only when nobody single does, everyone who ever held it. */
+export async function stopTenantsFor(svc: any, phone: string | null | undefined): Promise<string[]> {
+  const holder = await resolveTenantByOwnNumber(svc, phone)
+  return holder ? [holder.brokerageId] : tenantsForNumber(svc, phone)
+}
+
+/** A STOP texted to the PLATFORM's own number goes on the platform list. null = the number is not the platform's.
+ *  WhatsApp and RCS STOPs are recorded as `sms_stop` too, on purpose: its scope is every automated text and call on every
+ *  messaging channel (OI-W160-10, the conservative reading of the FCC's 2024 revocation rules) — never split per channel. */
+export async function recordPlatformStop(to: string | null | undefined, from: string, words?: string, surface: "sms" | "whatsapp" | "rcs" = "sms"): Promise<{ added: boolean; reason?: string; forPerson?: boolean } | null> {
+  const platform = (process.env.TWILIO_PHONE_NUMBER ?? "").replace(/\D/g, "")
+  if (!platform || platform !== String(to ?? "").replace(/\D/g, "")) return null
+  // An e-mail or mail ask never writes the phone row (it would refuse every tenant's calls and texts): a person handles it.
+  const { detectOptOutIntent } = await import("@/lib/ai-isa/opt-out-utils")
+  const read = detectOptOutIntent(words ?? "")
+  if (read.channel === "email" || read.channel === "direct_mail") {
+    const { raiseStopToConfirm } = await import("@/lib/ai-isa/opt-out-writer")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const filed = await raiseStopToConfirm(createServiceClient(), { brokerageId: null, subject: `number:${from}:address`, words: words ?? "", why: "not_written" })
+    return filed ? { added: false, forPerson: true } : { added: false, reason: "the request could not be filed" }
+  }
+  const { addToSuppressionList } = await import("@/lib/platform/suppression-list")
+  // m1602 unapplied: addToSuppressionList records the broader explicit_opt_out instead (fail closed).
+  return addToSuppressionList({ phone: from, reason: "sms_stop", notes: `${surface.toUpperCase()} STOP to the platform's own number` })
+}
+
+async function connectionsForNumber(svc: any, digits: string, which: "current" | "history"): Promise<any[]> {
+  const e164 = `+${digits}`
+  return everyRow(() => {
+    const q = svc.from("platform_credentials").select("id, brokerage_id, owner_type, owner_id, agent_user_id, account_id, config, is_active, platform").eq("platform", "twilio_byo")
+    return which === "current" ? q.eq("config->>from_number", e164) : q.contains("config", { number_history: [e164] })
+  })
+}
+
+/** Every tenant that holds or ever held this number (lines and connected accounts). A refused read throws. */
+export async function tenantsForNumber(svc: any, phone: string | null | undefined): Promise<string[]> {
+  const digits = await e164Digits(phone)
+  if (!digits) return []
+  const rows = [
+    ...await everyRow(() => svc.from("tenant_phone_numbers").select("id, brokerage_id").eq("phone_digits", digits)),
+    ...await connectionsForNumber(svc, digits, "current"),
+    ...await connectionsForNumber(svc, digits, "history"),
+  ]
+  return [...new Set(rows.map((r) => r.brokerage_id).filter(Boolean) as string[])]
+}
+
+/** Resolve which ONE tenant a number of ours belongs to: its active line, else the account sending from it, else the only
+ *  tenant that ever held it. Two claimants resolve to none. */
+export async function resolveTenantByOwnNumber(svc: any, phone: string | null | undefined): Promise<TenantNumberContext | null> {
+  const digits = await e164Digits(phone)
   if (!digits) return null
-  const { data: num } = await svc.from("tenant_phone_numbers")
-    .select("brokerage_id, agent_user_id")
-    .eq("phone_digits", digits).eq("is_active", true).maybeSingle()
-  if (!num) return null
-  const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
-  const creds = await resolveTenantTwilioCreds(svc, (num as any).brokerage_id)
-  if (!creds) return null
-  return { brokerageId: (num as any).brokerage_id, agentUserId: (num as any).agent_user_id ?? null, authToken: creds.authToken }
+  const ofConnection = (c: any): TenantNumberContext => ({
+    brokerageId: c.brokerage_id,
+    agentUserId: c.owner_type === "agent" ? c.owner_id ?? c.agent_user_id ?? null : null,
+    authToken: c.config?.method === "connect" ? process.env.TWILIO_AUTH_TOKEN ?? "" : "",
+    connectionId: c.id,
+  })
+  const withToken = async (ctx: TenantNumberContext) => {
+    if (ctx.authToken) return ctx
+    const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
+    return { ...ctx, authToken: (await resolveTenantTwilioCreds(svc, ctx.brokerageId))?.authToken ?? "" }
+  }
+  const { data: lines, error } = await svc.from("tenant_phone_numbers").select("brokerage_id, agent_user_id").eq("phone_digits", digits).eq("is_active", true).limit(2)
+  if (error) throw new Error(`the number could not be looked up: ${error.message}`)
+  if (lines?.length === 1) return withToken({ brokerageId: lines[0].brokerage_id, agentUserId: lines[0].agent_user_id ?? null, authToken: "" })
+  if (lines?.length) return null
+  const current = (await connectionsForNumber(svc, digits, "current")).filter((c) => c.is_active !== false)
+  if (current.length) return new Set(current.map((c) => c.brokerage_id)).size === 1 ? withToken(ofConnection(current[0])) : null
+  const tenants = await tenantsForNumber(svc, phone)
+  if (tenants.length !== 1) return null
+  const held = [...await connectionsForNumber(svc, digits, "current"), ...await connectionsForNumber(svc, digits, "history")]
+  return withToken(held[0] ? ofConnection(held[0]) : { brokerageId: tenants[0], agentUserId: null, authToken: "" })
 }
 
 /** Candidate Twilio signature tokens for a webhook: the owning tenant's token
  *  (subaccount/BYO) first, the master env token last. */
-export async function twilioTokenCandidates(svc: any, params: Record<string, string>): Promise<string[]> {
+export async function twilioTokenCandidates(svc: any, params: Record<string, string>, resolve: typeof resolveTenantByOwnNumber = resolveTenantByOwnNumber): Promise<string[]> {
   const to = (params.To ?? "").replace(/^whatsapp:/, "")
   const tokens: string[] = []
-  const tenant = await resolveTenantByOwnNumber(svc, to)
+  const tenant = await resolve(svc, to)
   if (tenant?.authToken) tokens.push(tenant.authToken)
   if (process.env.TWILIO_AUTH_TOKEN) tokens.push(process.env.TWILIO_AUTH_TOKEN)
   return tokens
@@ -55,7 +135,7 @@ export async function recordInboundMessage(svc: any, input: {
   brokerageId: string
   contactId: string
   agentUserId: string | null
-  channel: "sms" | "whatsapp"
+  channel: "sms" | "whatsapp" | "rcs"
   body: string
   messageSid: string | null
   fromPhone: string | null
@@ -95,7 +175,8 @@ export async function recordInboundMessage(svc: any, input: {
   const { processInboundCommunication } = await import("@/lib/communications/inbound-record")
   const chain = await processInboundCommunication({
     brokerageId: input.brokerageId,
-    channel: input.channel,
+    // RCS threads with texts in the inbox; `surface` keeps what it came in on.
+    channel: input.channel === "rcs" ? "sms" : input.channel,
     provider: "twilio",
     providerRef: input.messageSid,
     party: { kind: "contact", id: input.contactId },
@@ -161,7 +242,7 @@ export async function recordInboundMessage(svc: any, input: {
  * IDENTITY: the caller asks THE sender verdict first (lib/contact-pipeline/contact-capture.ts resolveSenderIdentity); this runs
  * only when no record holds the number, so the placeholder name below is a label, never a name the verdict compares.
  */
-export async function captureTextingContact(ctx: TenantNumberContext, fromPhone: string, channel: "sms" | "whatsapp", opts: { providerRef?: string | null } = {}): Promise<string | null> {
+export async function captureTextingContact(ctx: TenantNumberContext, fromPhone: string, channel: "sms" | "whatsapp" | "rcs", opts: { providerRef?: string | null } = {}): Promise<string | null> {
   try {
     const digits = fromPhone.replace(/\D/g, "")
     const { captureContact } = await import("@/lib/contact-pipeline/contact-capture")

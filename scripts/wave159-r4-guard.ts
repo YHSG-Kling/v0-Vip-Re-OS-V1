@@ -138,8 +138,10 @@ async function main() {
       !!noBase && val(noBase, "ctr") === "—" && val(noBase, "cpl") === "—" && val(noBase, "spend") === "$80.00", noBase)
     const client = code("app/dashboard/campaigns/ads/ads-dashboard-client.tsx")
     const page = code("app/dashboard/campaigns/ads/page.tsx")
+    // WORDING MOVED (wave 160 LVL, ad spend is shown only to whoever paid): the second argument counts the rows whose amounts this viewer may read.
+    check("A2 CONTROL — the page's kpi argument names the paid-by count, not every row on the board", /totalsReadingCount/.test(page) && !/presentAdsKpis\([^)]*workspace\.performance\.length/.test(page))
     check("A2 POSITIVE (RED AT BASE) — the workspace prints those tiles (the page words the kernel's performanceSummary with presentAdsKpis and hands them down) instead of recomputing ratios in the client",
-      /kpis=\{presentAdsKpis\(\s*workspace\.performanceSummary\s*,\s*workspace\.performance\.length\s*\)\}/.test(page) && /kpis\.tiles\.map\(/.test(client)
+      /kpis=\{presentAdsKpis\(\s*workspace\.performanceSummary\s*,\s*workspace\.paidBy\.totalsReadingCount\s*\)\}/.test(page) && /kpis\.tiles\.map\(/.test(client)
         && !/\{avgCtr\.toFixed\(2\)\}%/.test(client) && !/\$\{avgCpl\.toFixed\(2\)\}/.test(client),
       { page: /kpis=\{presentAdsKpis\(/.test(page), client: /kpis\.tiles\.map\(/.test(client) })
     const NESTED = /<a\b[^>]*>\s*<Button\b/
@@ -363,7 +365,7 @@ async function main() {
     const Form = BF.BrandingForm
     const html = Form ? render(h(Form, { initialData: { id: "gs-1", primary_color: "#112233", secondary_color: "#445566", font_family: "Inter", app_logo_url: "https://cdn.example.test/logo.png" } })) : ""
     check("F2 NEGATIVE (RED AT BASE) — rendered: the form shows the SAVED logo (global_settings.app_logo_url) instead of an empty field",
-      /src="https:\/\/cdn\.example\.test\/logo\.png"/.test(html) && /value="https:\/\/cdn\.example\.test\/logo\.png"/.test(html),
+      /src="https:\/\/cdn\.example\.test\/logo\.png"/.test(html) && !/name="app_logo_url"|value="https:\/\/cdn\.example\.test\/logo\.png"/.test(html) /* RULE MOVED BY THE OWNER (OI-W160-13): logos are upload only, so the saved logo shows as the image and there is no typed field */,
       Form ? visible(html).slice(0, 300) : absent(`BrandingForm: ${BF.__err ?? "no export"}`))
     const CDL = await load("lib/platform/custom-domains.ts")
     const before = String(CDL.ROUTING_UNAVAILABLE_BEFORE_DOMAIN_NOTE ?? "")

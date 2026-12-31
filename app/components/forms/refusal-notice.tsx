@@ -8,7 +8,7 @@
  */
 export function RefusalNotice({ message, href }: { message: string | null | undefined; href?: string | null }) {
   if (!message) return null
-  const label = href === "/settings/integrations" ? "Open Settings → Integrations" : href ? "Fix it here" : null
+  const label = href === "/settings/integrations" ? "Open Settings → Integrations" : href === "/settings/connections" ? "Open Settings → Connections" : href ? "Fix it here" : null
   return (
     <p role="alert" className="text-xs text-destructive">
       {message}

@@ -744,6 +744,8 @@ function funnelPublishVerdict(items: Array<Pick<FunnelItemRow, "item_key" | "tit
 // ── PRODUCERS (one per kind — the C11 primary and the funnel's secondaries share them) ──────────────────────────────────────
 
 export interface FunnelDeps {
+  /** @proofSeam the linked-calendar read (lib/home-value/calendar-gate.ts). Production never passes it. */
+  calendarReadable?: import("@/lib/home-value/calendar-gate").CalendarReadable
   now?: Date
   client?: Db
   entitlement?: (ask: { brokerageId: string; estTokens: number; actor?: MagnetFunnelBrief["actor"] }) => Promise<{ allowed: boolean; reason: string; message?: string }>
@@ -1075,6 +1077,21 @@ export async function createMagnetFunnel(brief: MagnetFunnelBrief, deps: FunnelD
     const verdict = await gate({ brokerageId, estTokens: FUNNEL_PLAN_EST_TOKENS, actor: brief.actor ?? null }).catch((e: unknown) => ({ allowed: false, reason: `entitlement_threw: ${e instanceof Error ? e.message : String(e)}` }) as { allowed: boolean; reason: string; message?: string })
     if (!verdict.allowed) return { ok: false, stage: "entitlement", error: verdict.message ?? `AI funnel building is not available right now (${verdict.reason}).` }
 
+    // A home value needs the agent's calendar — asked BEFORE any spend, the planner call included: here for every brief the
+    // planner could turn into a valuation (one that reads as a home value, or names no other magnet), and again below if the
+    // planner chose a valuation for a brief that named another.
+    const { classifyConceptMagnetType: concept } = await import("./ai-draft")
+    const calendarRefusal = async (): Promise<string | null> => {
+      const { homeValueCalendarGate } = await import("@/lib/home-value/calendar-gate")
+      const cal = await homeValueCalendarGate(svc, { brokerageId, agentId: brief.agentId }, deps.calendarReadable)
+      return cal.ok ? null : cal.error
+    }
+    const reads = concept(`${brief.audience} ${brief.benefit} ${brief.outcome} ${brief.magnet?.topic ?? ""}`)
+    if (reads === "home_valuation" || reads === "generic_form") {
+      const no = await calendarRefusal()
+      if (no) return { ok: false, stage: "input", error: no }
+    }
+
     // 2 · CONTEXT — the facts the planner may promise against.
     const ctx = await readFunnelContext(svc, brief)
     notes.push(...ctx.notes)
@@ -1091,6 +1108,10 @@ export async function createMagnetFunnel(brief: MagnetFunnelBrief, deps: FunnelD
     const { classifyConceptMagnetType } = await import("./ai-draft")
     const composed = composeFunnelPlan(brief, ctx, draft, classifyConceptMagnetType)
     notes.push(...composed.dropped)
+    if (composed.magnetType === "home_valuation" || composed.items.some((i) => i.role === "primary" && i.kind === "valuation")) {
+      const no = await calendarRefusal()
+      if (no) return { ok: false, stage: "input", error: no }
+    }
     const funnelId = globalThis.crypto.randomUUID() // Web Crypto (Node ≥ 19, edge) — no node:crypto import in a module the kernel graph reaches
     const assetBrief = (it: PlannedItem): AssetBrief => ({ brokerageId, agentUserId: ctx.agentUserId, agentId: brief.agentId, actorUserId: brief.createdBy, title: it.title, outline: it.outline, audience: brief.audience, benefit: brief.benefit, outcome: brief.outcome, area: brief.area ?? null, brandName: ctx.brandName, agentFirstName: ctx.agentFirstName, discriminator: `funnel:${funnelId}:${it.key}`, territory: brief.territory ?? null, voiceBrief: ctx.voiceBrief })
 
@@ -1146,7 +1167,7 @@ export async function createMagnetFunnel(brief: MagnetFunnelBrief, deps: FunnelD
       // attempt 0 is the composed copy; a rewrite after a fair-housing finding falls to the safe baseline + the truthful bullets
       // and is escalated to the human reviewer by the survivor (never shipped unreviewed)
       generator: async (req) => (req.attempt ? null : copy),
-      client: svc as never, deliverable: { ...(deps.deliverable ?? {}), preProduced: first }, brand: deps.draftBrand, now,
+      client: svc as never, calendarReadable: deps.calendarReadable, deliverable: { ...(deps.deliverable ?? {}), preProduced: first }, brand: deps.draftBrand, now,
     })
     if (!drafted.success || !drafted.magnetId || !drafted.slug) return { ok: false, stage: "landing_page", error: drafted.error ?? "the landing page was not created", notes }
     const formId = drafted.magnetId

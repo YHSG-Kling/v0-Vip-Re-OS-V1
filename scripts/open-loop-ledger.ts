@@ -505,11 +505,22 @@ export function loadInventory(reader: RepoReader = fsReader): Inventory {
   return JSON.parse(raw) as Inventory
 }
 
+// ── registered open loops — items no lane-note snapshot holds (waves after 147), each with its owner and next action ──
+export function registeredItems(): Array<InventoryItem & { d: Disposition }> {
+  const item = (id: string, wave: number, lane: string, text: string, source: string, d: Disposition) => ({ id, wave, lane, section: "SO" as const, text, digest: digestOf(text), source, d })
+  return [
+    item("160LVL-SO-01", 160, "LVL", "A web tag counts for an agent- or team-paid ad on the presence of a platform click id, which a visitor can type (fbclid=x): attribution is not reconciled against the platform's own clicks.", "wave 160 LV-LEADS review r7", {
+      s: "carried", k: "missing-code", o: "integrator",
+      r: "Next action: per campaign, compare OS-attributed paid leads (contacts.metadata.ad_campaign_id) with the clicks the platform reports (newest ad_performance reading) and raise a paid_payer_unhonoured exception when leads exceed clicks.",
+    }),
+  ]
+}
+
 export function buildRows(inv: Inventory, manual: Record<string, Disposition> = MANUAL_DISPOSITIONS): Row[] {
   const readers = envReaders()
   const rows: Row[] = []
-  for (const it of [...inv.items, ...capabilitySurfaceItems()]) {
-    const m = manual[it.id]
+  for (const it of [...inv.items, ...capabilitySurfaceItems(), ...registeredItems()]) {
+    const m = manual[it.id] ?? (it as { d?: Disposition }).d
     const { d, basis } = m ? { d: m, basis: "manual" } : it.section === "CS" ? capabilityDisposition(it, readers) : ruleDisposition(it, readers, inv.closureRecords)
     const resolved = (d.e ?? []).map((e) => resolveEvidence(e))
     const launchCritical = d.lc ?? (LAUNCH_CRITICAL_RE.test(it.text) && d.s !== "none-recorded" && it.section !== "BS")

@@ -51,7 +51,8 @@ const G = globalThis as any
 G.__A2 = { mem: null as MemClient | null, seat: null as string | null, refuse: null as string | null, calls: { model: 0, provider: 0, milestones: 0, kernel: 0 }, emails: [] as Array<Record<string, any>> }
 G.__A2.base = () => {
   const m = G.__A2.mem as MemClient
-  const client: any = Object.assign(m, { auth: { getUser: async () => ({ data: { user: G.__A2.seat ? { id: G.__A2.seat, email: "seat@example.test", user_metadata: {} } : null }, error: null }) } })
+  // FIXTURE MOVED (wave 160 F7): the CDA send now checks the stored document reads; this storage signs any object.
+  const client: any = Object.assign(m, { storage: { from: (b: string) => ({ createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://storage.invalid/${b}/${p}` }, error: null }) }) }, auth: { getUser: async () => ({ data: { user: G.__A2.seat ? { id: G.__A2.seat, email: "seat@example.test", user_metadata: {} } : null }, error: null }) } })
   const table = G.__A2.refuse as string | null
   if (!table) return client
   const refusal = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }

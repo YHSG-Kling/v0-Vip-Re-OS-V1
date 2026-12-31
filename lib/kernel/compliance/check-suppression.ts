@@ -21,7 +21,9 @@
  * Returns { suppressed: boolean, reason?: string }
  */
 
+import { STOP_REQUEST_SOURCES } from "@/lib/kernel/compliance/active-representation"
 import { createServiceClient } from '@/lib/supabase/service'
+import { blockedChannels } from '@/lib/platform/suppression-list'
 import { IDENTITY_INFERRED_OUTREACH_POLICY, inferredIdentityStamps } from '@/lib/lead-pipeline/social-identity-resolve'
 import { isStaffAttestationRow } from '@/lib/contact-pipeline/staff-consent-attestation'
 
@@ -139,13 +141,10 @@ export function platformOptedOut(details: Record<string, unknown> | null | undef
   return !!((details ?? {}) as { email_opt_out?: unknown }).email_opt_out
 }
 
-/**
- * PURE — does a platform_suppression_list row with this reason bind a send on this channel? `federal_dnc` is the telephone
- * registry (calls and texts only); every other reason — and an unknown or missing one (fail closed) — binds every channel.
- */
+/** PURE — does a platform_suppression_list row with this reason bind a send on this channel? The ONE map says
+ *  (lib/platform/suppression-list.ts REASON_CHANNELS). */
 function platformReasonBinds(reason: string | null | undefined, channel: SuppressionChannel): boolean {
-  if (reason === 'federal_dnc') return channel === 'sms' || channel === 'phone'
-  return true
+  return blockedChannels(reason).includes(channel)
 }
 
 /**
@@ -185,7 +184,10 @@ async function platformScopeSuppression(p: PlatformSuppressionParams, supabase: 
 
 export async function checkSuppression(
   input: CheckSuppressionParams | PlatformSuppressionParams,
-  opts: { client?: SuppressionClient } = {},
+  opts: { client?: SuppressionClient
+    /** Wave 160 (LP1) — a PERSON'S hand dial to a party in an open deal (the caller has proven both): a stop request is passed
+     *  over for the phone channel. Do-not-call, the platform list and every other suppression still refuse. */
+    passSpokenStop?: boolean } = {},
 ): Promise<SuppressionResult> {
   const supabase: any = opts.client ?? createServiceClient()
   // WAVE 159 (159I): the platform scope never reaches a tenant arm below.
@@ -247,7 +249,7 @@ export async function checkSuppression(
         // (CHANNEL_FLAG_COLUMN) and app/actions/ai-isa/process-opt-out.ts both
         // write for a phone opt-out, and this gate did not read it — so a person
         // who opted out through EITHER of those writers was still callable.
-        if (contact.dnc_status || contact.call_stop_flag || contact.phone_opt_out) {
+        if (contact.dnc_status || (!opts.passSpokenStop && (contact.call_stop_flag || contact.phone_opt_out))) {
           return { suppressed: true, reason: 'Contact is on DNC / call stop list' }
         }
       }
@@ -282,12 +284,13 @@ export async function checkSuppression(
   // phone like "(555) 123-4567" carries the or-grammar's own delimiters and broke the filter, and `phone.eq.<raw>` matched
   // only the identical spelling (a STOP stored "+15551234567" never matched a send to "555-123-4567"). The phone is asked in
   // every stored spelling, the email case-folded. Each read FAILS CLOSED exactly as the single read did.
+  const passStop = opts.passSpokenStop === true && params.channel === 'phone'
   if (params.contactId || params.email || params.phone) {
     // 159E2: a verified transactional email reads each row's SOURCE (up to 50 per identity) so it can pass over a marketing
     // unsubscribe and still be bound by anything else; every other send reads exactly what it always read.
     const base = () => supabase
       .from('contact_suppression_list')
-      .select(transactionalEmail ? 'id, suppression_reason, source' : 'id, suppression_reason')
+      .select(transactionalEmail || passStop ? 'id, suppression_reason, source' : 'id, suppression_reason')
       .eq('brokerage_id', params.brokerageId)
       .eq('channel', params.channel)
     const reads: Array<{ what: string; q: any }> = []
@@ -300,9 +303,10 @@ export async function checkSuppression(
     if (phones.length) reads.push({ what: 'phone', q: base().in('phone', phones) })
 
     for (const r of reads) {
-      const { data: listed, error: suppressionError } = await r.q.limit(transactionalEmail ? 50 : 1)
+      const { data: listed, error: suppressionError } = await r.q.limit(transactionalEmail || passStop ? 50 : 1)
       const suppressionRows = transactionalEmail
         ? ((listed ?? []) as Array<{ source?: string | null }>).filter((row) => !UNSUBSCRIBE_LINK_SOURCES.has(String(row.source ?? '')))
+        : passStop ? ((listed ?? []) as Array<{ source?: string | null }>).filter((row) => !STOP_REQUEST_SOURCES.has(String(row.source ?? '')))
         : listed
 
       // FAIL CLOSED. This read used to be `const { data } = await query` — the
@@ -666,10 +670,18 @@ export async function addSuppression(params: {
   /** Wave 148: false when the caller ALREADY wrote the contact's opt-out flags in the same act (lib/ai-isa/opt-out-writer.ts
    *  writeOptOut) — only the list row and the ledger row are written here. Default true (unchanged). */
   writeContactFlags?: boolean
+  /** LV-COMMS: a number-keyed STOP delivered again adds no second row (same brokerage, channel and number). */
+  idempotent?: boolean
 } = {}): Promise<AddSuppressionResult> {
   const supabase: any = opts.client ?? createServiceClient()
   const now = new Date().toISOString()
   const errors: string[] = []
+
+  if (opts.idempotent && params.phone && !params.contactId) {
+    const { data: had, error: hadError } = await supabase.from('contact_suppression_list').select('id')
+      .eq('brokerage_id', params.brokerageId).eq('channel', params.channel).eq('phone', params.phone).limit(1).maybeSingle()
+    if (!hadError && had?.id) return { suppressed: true, contactFlagsUpdated: null, errors: [] } as unknown as AddSuppressionResult
+  }
 
   // ── WRITE 1 — the suppression-list row. This is the one `checkSuppression`
   //    reads, so it is the one that decides whether the opt-out BINDS.

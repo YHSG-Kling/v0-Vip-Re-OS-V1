@@ -178,7 +178,10 @@ export async function executeSequenceStep(
   }
 
   // ── Step 4: Compliance gate ────────────────────────────────────────────────
-  if (contactId) {
+  // A showing step writes to the LISTING AGENT, not to this contact, so the buyer's do-not-call / unsubscribe do not stop it
+  // (F7). The listing agent's own suppressions are judged at dispatch, on their address.
+  const toContact = step.channel !== "schedule_showing"
+  if (contactId && toContact) {
     const gateResult = await checkSequenceAuthority(
       contactId,
       step.channel,
@@ -348,7 +351,7 @@ export async function executeSequenceStep(
         relationship: { type: subject.type, persona: subjectPersona.persona, hasAssignedAgent: false },
         // WAVE 151 (151E, 150Z row 38): the channel this step would ride — the arbiter halts the sequence ONCE when no lawful
         // channel is left for this person (every channel opted out / refused), instead of each later step refusing at dispatch.
-        requiredChannels: [step.channel],
+        requiredChannels: toContact ? [step.channel] : [],
         blindSpots: ["the person's recent touches across other senders are not read here — the de-confliction gate at dispatch decides frequency"],
       })
       if (arb.halt) {

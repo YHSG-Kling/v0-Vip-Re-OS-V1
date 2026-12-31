@@ -45,7 +45,7 @@ Two platform staff: one runs, one checks. The brokerage's staff do not run it.
    Simli) while the rows that name them still exist. The withdrawal door deletes the ElevenLabs voice when its deleter is configured
    and records the provider's answer on the grant row; a face, and any voice it could not delete, becomes a platform-staff task. A
    provider delete that fails has no automatic retry: a person repeats it and records the result on the ticket.
-6. Only then remove or anonymise database rows. A users row that an acceptance receipt names (packet m1604, when applied) is
+6. Only then remove or anonymise database rows. A users row that an acceptance receipt names (packet m1605, when applied) is
    anonymised, not removed. Read the foreign keys first (`pg_constraint.confdeltype`): several are
    ON DELETE SET NULL, so removing a parent can leave a row with no tenant. **Never delete a `contacts` row**:
    `contact_consent_events.contact_id` is ON DELETE CASCADE (migration 063), so deleting the contact destroys the consent and

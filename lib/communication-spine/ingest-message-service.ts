@@ -113,7 +113,7 @@ export async function ingestMessageService(
       // hard opt-out — no follow-up permitted on that channel.
       // TOMBSTONE (orphan doctrine §1.1; wave 148, lane 148B — C16): this door kept its OWN keyword regex
       // (stop|unsubscribe|cancel|end|quit|remove — no "revoke", no "opt out"). "remove" was merged onto the ONE list first;
-      // SURVIVOR: lib/ai-isa/opt-out-utils.ts:22 REVOCATION_KEYWORDS, read through isRevocationKeyword.
+      // SURVIVOR: lib/ai-isa/opt-out-utils.ts:33 REVOCATION_KEYWORDS, read through isRevocationKeyword.
       const { isRevocationKeyword } = await import('@/lib/ai-isa/opt-out-utils')
       const smsOptOut = (channel === 'sms') && isRevocationKeyword(body)
 

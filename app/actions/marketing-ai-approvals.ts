@@ -55,6 +55,8 @@ export interface PendingAssetRow {
    * reason for is a hold that gets rubber-stamped.
    */
   compliance_notes?: string[] | null
+  /** State findings that never block (warn mode, "no state rule on file") — the approver reads them. */
+  state_advisories?: string[]
   /** True when this row is a compliance HOLD rather than an ordinary draft. */
   is_compliance_hold?: boolean
   /**
@@ -197,6 +199,16 @@ export async function listPendingMarketingAssetsAction(): Promise<
       })(),
     })
   }
+  // The same state evaluator the send gate (evaluateOutbound) runs, over each script waiting here.
+  const { evaluateStateProtectedClasses, formatStateFairHousingAdvisory } = await import("@/lib/compliance-rules/state-fair-housing")
+  const advisoriesFor = async (brokerage: string, content: string): Promise<string[]> => {
+    try {
+      const state = await evaluateStateProtectedClasses({ content, brokerageId: brokerage })
+      return [...state.violations.map((v) => formatStateFairHousingAdvisory(v)), ...state.advisories]
+    } catch (e) {
+      return [`state Fair Housing could not be checked: ${(e as Error)?.message ?? String(e)}`]
+    }
+  }
   for (const r of (vs.data ?? []) as Array<Record<string, unknown>>) {
     const notes = ((r.compliance_review_notes as string | null) ?? "").trim()
     rows.push({
@@ -214,6 +226,14 @@ export async function listPendingMarketingAssetsAction(): Promise<
   }
 
   rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+  const scripts = new Map<string, string>([
+    ...((vp.data ?? []) as Array<Record<string, unknown>>).map((r) => [String(r.id), String(r.script_content ?? "")] as const),
+    ...((vs.data ?? []) as Array<Record<string, unknown>>).map((r) => [String(r.id), String(r.script_body ?? "")] as const),
+  ])
+  for (const row of rows) {
+    if (row.kind === "video" || row.kind === "video_script") row.state_advisories = await advisoriesFor(auth.brokerageId, scripts.get(row.id) ?? "")
+  }
+
   return { ok: true, rows }
 }
 
