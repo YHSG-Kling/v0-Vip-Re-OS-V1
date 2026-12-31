@@ -1,8 +1,10 @@
 # Platform Terms of Service
 
-Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-01-R2 · Document key: `platform_terms` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
+Version: v2026-12-31 (a revision within the v2026-12-30 set) · Document ID: VIP-LEGAL-W159-SUB-01-R3 · Document key: `platform_terms` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
 
 **Status.** CLEARED WORDING — HELD for the owner's approval record (index §4 step 5). Not binding: this document has no approval record type until `supabase/migrations/m1353-platform-legal-document-set-approval-types.sql` is applied. `lib/legal/subscription-agreement.ts::legalDocumentBinding` refuses every document without one. Release gate G159-R3 is NOT MET until the record exists.
+
+**Revision.** R3, 2026-12-31: the owner approved the business terms (2026-12-31, "Approve the terms"): §13 states the liability limits and the higher limit, and what neither limit covers; §15 states the informal period, binding individual arbitration with the American Arbitration Association, the class waiver, the carve-outs and the courts. The governing law and the county of the courts and the arbitration seat are read from the platform's settings record. The rest of the text is R2's.
 
 **Revision.** R2, 2026-12-30: counsel wording cleared by owner-directed legal review, from R1 (v2026-12-07). Every change and the authority for it is in `docs/legal/drafts/v2026-12-30/00-CLEARANCE-MEMO.md` (part A, document 01). Main changes:
 
@@ -37,13 +39,13 @@ Prices and renewal are in the Subscription Agreement (document 02), not here.
 | `[[PLATFORM_LEGAL_ENTITY]]` | The registered legal name of the company that trades as VIPAgents.ai | OPEN — owner (D1). Clearance memo, part C |
 | `[[PLATFORM_ENTITY_TYPE_AND_STATE]]` | Entity type and state of formation | OPEN — owner (D1). Clearance memo, part C |
 | `[[EFFECTIVE_DATE]]` | Date the approved version takes effect | Set at approval (index §4 step 5) |
-| `[[GOVERNING_LAW]]` | State whose law governs | OPEN — owner (D2). Recommended default in the clearance memo, part C |
-| `[[VENUE]]` | City and state where claims are heard | OPEN — owner (D2). Recommended default in part C |
-| `[[DISPUTE_FORUM]]` | "binding individual arbitration" or "the state and federal courts" | OPEN — owner (D2). Recommended: binding individual arbitration |
-| `[[ARBITRATION_PROVIDER]]` | Arbitration body and its rules, if arbitration is chosen | OPEN — owner (D2). Recommended default in part C |
-| `[[CLASS_WAIVER]]` | Whether claims may be brought only individually | OPEN — owner (D2). Recommended: individual claims only |
-| `[[DISPUTE_INFORMAL_PERIOD_DAYS]]` | Days of informal negotiation before a claim | OPEN — owner (D2). Recommended: 30 |
-| `[[LIABILITY_CAP]]` | General cap on liability | OPEN — owner (D3). Recommended default in part C |
+| `[[GOVERNING_LAW]]` | The law of the state the platform company is organized in | PLATFORM RECORD — filled from the platform's settings record (`product_brand.stateOfOrganization`; the owner gave Florida 2026-12-31, written by migration m1612). Open until the record holds it |
+| `[[VENUE]]` | The county of the platform's main office, and its state: the courts and the arbitration seat | PLATFORM RECORD — filled from the settings record (`product_brand.mainOfficeCounty`). OPEN until the owner gives the county |
+| `[[DISPUTE_FORUM]]` | Binding individual arbitration, with its carve-outs | FILLED — the owner approved the value 2026-12-31 ("Approve the terms"); written into §15 |
+| `[[ARBITRATION_PROVIDER]]` | American Arbitration Association, Commercial Arbitration Rules | FILLED — the owner approved the value 2026-12-31 ("Approve the terms"); written into §15 |
+| `[[CLASS_WAIVER]]` | Individual claims only | FILLED — the owner approved the value 2026-12-31 ("Approve the terms"); written into §15 |
+| `[[DISPUTE_INFORMAL_PERIOD_DAYS]]` | 30 days | FILLED — the owner approved the value 2026-12-31 ("Approve the terms"); written into §15 |
+| `[[LIABILITY_CAP]]` | The fees paid or owed in the 12 months before the event, and the higher limit | FILLED — the owner approved the value 2026-12-31 ("Approve the terms"); written into §13 |
 | `[[PLATFORM_NOTICE_ADDRESS]]` | Postal address for legal notices | OPEN — owner (D9) |
 | `[[PLATFORM_NOTICE_EMAIL]]` | Email address for legal notices | OPEN — owner (D9) |
 | `[[SLA]]` | Service level | FILLED with the set's stated default (D4): no service-level commitment unless a signed order form states one. The owner may change it before approval |
@@ -53,7 +55,7 @@ Prices and renewal are in the Subscription Agreement (document 02), not here.
 ## Public text
 
 <!-- PUBLIC TEXT BEGIN -->
-Version v2026-12-30. Effective date: [[EFFECTIVE_DATE]].
+Version v2026-12-31. Effective date: [[EFFECTIVE_DATE]].
 
 ### 1. Who we are and what these terms cover
 
@@ -146,15 +148,19 @@ Home value estimates, net sheets and closing-cost figures in the Service are est
 **To the extent the law allows:**
 
 - **neither party is liable for indirect, incidental, special, consequential or punitive damages, or for lost profits or lost data, even if told they were possible;**
-- **each party's total liability arising out of the Service is limited to [[LIABILITY_CAP]].**
+- **each party's total liability arising out of the Service is limited to the fees you paid or owed for the Service in the 12 months before the event that gave rise to the claim.**
 
-Obligations about personal information carry the separate cap in the Data Processing Addendum.
+**A higher limit applies instead to the claims below: two times the fees you paid or owed for the Service in the 12 months before the event that gave rise to the claim. It covers:**
+
+- **a party's breach of its confidentiality, data-protection or security obligations, including those in the Data Processing Addendum;**
+- **a call or text the Service sent to a number after the Service had recorded a stop request from that number, or at a time outside the calling hours the Service applies to that number.**
 
 These limits do not apply to:
 
 - your obligation to pay for the Service;
 - a party's obligations under section 14;
 - a party's fraud, gross negligence or willful misconduct;
+- your responsibility for your contact lists, the consents you collect, and the content of your advertising and messages, including claims under telephone consumer protection and fair housing laws;
 - anything else the law does not allow to be limited.
 
 ### 14. Responsibility for claims
@@ -173,16 +179,19 @@ No settlement may admit fault for, or impose an obligation on, the defended part
 
 These Terms are governed by the law of [[GOVERNING_LAW]], without regard to its conflict-of-laws rules. The United Nations Convention on Contracts for the International Sale of Goods does not apply.
 
-Before starting a claim, a party sends the other a written description of the dispute. Both then try in good faith to resolve it informally for [[DISPUTE_INFORMAL_PERIOD_DAYS]] days.
+Before starting a claim, a party sends the other a written description of the dispute. Both then try in good faith to resolve it informally for 30 days.
 
-If the dispute is not resolved, it is decided by [[DISPUTE_FORUM]] in [[VENUE]], administered by [[ARBITRATION_PROVIDER]] if arbitration applies. Individual or class claims: [[CLASS_WAIVER]].
+If the dispute is not resolved, it is decided by binding individual arbitration, administered by the American Arbitration Association under its Commercial Arbitration Rules, using its expedited procedures where they apply. One arbitrator decides the dispute. The arbitration is seated in [[VENUE]], and hearings may be held by video.
+
+Claims are brought only individually, never as a class, collective or representative action. If a court refuses to enforce this waiver for a claim, that claim is decided in court, never in class arbitration.
 
 Whatever forum applies, either party may:
 
 - bring an individual claim in small-claims court;
-- ask a court for an order to stop the misuse of its intellectual property or confidential information.
+- ask a court for an order to stop the misuse of its intellectual property, confidential information or data;
+- go to court to collect unpaid fees.
 
-If a claim is heard in court, each party waives trial by jury to the extent the law allows.
+A claim that is decided in court is heard in the state courts of [[VENUE]] or in the federal district court for the district that includes it. If a claim is heard in court, each party waives trial by jury to the extent the law allows.
 
 ### 16. Changes to these Terms
 
@@ -223,6 +232,7 @@ We send notices electronically, as the Electronic Records and Signature Consent 
 | PL-01-03 | §5 an AI assistant never accepts or signs for a person | `lib/legal/subscription-agreement.ts::clickwrapRefusal` (only a person's own browser submission is accepted) | `compliance_officer` | Present |
 | PL-01-04 | §16 version, fingerprint and acceptance of each new version | `app/actions/public/tos-acceptance.ts::checkCurrentUserTosStatusAction` and `app/components/layout/tos-reacceptance-banner.tsx` | `compliance_officer` | Present — documents are prompted only where binding in production |
 | PL-01-05 | §11 consumer protections continue during suspension | `docs/legal/drafts/v2026-12-04/02-TERMS-OF-SERVICE-PLATFORM-TENANT-RIDER.md` (R8) | `compliance_officer` | Not verified |
+| PL-01-07 | §13 the higher limit for a call or text sent after a recorded stop, or outside the calling hours the Service applies | `lib/kernel/compliance/require-contact-consent.ts` (a recorded stop blocks the send) and `lib/communication/tcpa-gate.ts` (`checkQuietHours`, from `lib/communication/call-compliance.ts`) | `compliance_officer` | Present — the clause names only these two controls |
 | PL-01-06 | §4 no deletion on a timer; export on request | `docs/operations/POST-TERMINATION-DATA-DELETION-PROCEDURE.md` | `data_steward` | Partial — export on request is staff-assisted |
 
 ## Sources (read 2026-12-30 for this revision)
