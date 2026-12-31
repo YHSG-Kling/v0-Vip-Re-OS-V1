@@ -122,19 +122,21 @@ export const EndCard: React.FC<EndCardProps> = ({
   background, fadeInFrames = 15, mlsNumber, photoSource,
 }) => {
   const frame = useCurrentFrame()
-  const { width, height } = useVideoConfig()
+  const { width, height, props: videoProps } = useVideoConfig()
+  // The paid-ad variant (2 s): lockup and band only. The platform's own button is the call to action.
+  const ad = (videoProps as { adCut?: boolean } | undefined)?.adCut === true
   const { zone, lead, contact, small } = outroZones(width, height)
   const colors = outroColors(brand.primaryColor, brand.accentColor)
   const font = fontFamily ?? "system-ui, -apple-system, sans-serif"
   // fadeInFrames 0 = the lockup is complete on the first frame; the rest follow it in.
   const enter = (at: number): React.CSSProperties => {
-    const t = fadeInFrames <= 0 && at === 0 ? 1 : interpolate(frame, [at, at + 10], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) })
+    const t = ad || (fadeInFrames <= 0 && at === 0) ? 1 : interpolate(frame, [at, at + 10], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) })
     return { opacity: t, translate: `0 ${Math.round((1 - t) * 24)}px` }
   }
   const eho = brand.showEhoMark ?? true
   const ai = aiDisclosure(photoSource)
   const extra = footer && footer !== brand.brokerageName ? footer : null
-  const band = [brand.licenseLine, mlsNumber ? `MLS# ${mlsNumber}` : null, extra].filter(Boolean).join(" · ")
+  const band = [mlsClean ? null : brand.licenseLine, mlsNumber ? `MLS# ${mlsNumber}` : null, mlsClean ? null : extra].filter(Boolean).join(" · ")
   const who = subline && subline !== brand.brokerageName ? subline : null
   const face = brand.agentPhotoUrl && brand.agentPhotoConsent ? brand.agentPhotoUrl : null
   const badge = showQr && !detail && qrCodeDataUrl && !mlsClean
@@ -154,7 +156,7 @@ export const EndCard: React.FC<EndCardProps> = ({
             {brand.brokerageName && <div data-el="brokerage" style={{ ...enter(brand.logoUrl ? 4 : 0), fontSize: lead, fontWeight: 800, lineHeight: 1.12, maxWidth: "100%" }}>{brand.brokerageName}</div>}
           </div>
         )}
-        {!mlsClean && (
+        {!mlsClean && !ad && (
           <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
             {(who || face) && (
               <div data-el="agent" style={{ ...enter(8), display: "flex", alignItems: "center", gap: 24 }}>

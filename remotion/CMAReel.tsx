@@ -8,10 +8,11 @@
  * differentiator — MoxiWorks/kvCORE produce a static CMA PDF; we render an
  * animated, AI-search-citable CMA video.
  *
- * 1080×1080, 24s @ 30fps = 720 frames. Data comes from the caller's
+ * 1080×1080, 27s @ 30fps = 810 frames. Data comes from the caller's
  * RentCast/comps payload via inputProps (the m172 render queue + W40 ad
  * producer supply it). Charts are deterministic SVG (lib/charts/geometry).
  */
+import { EndCard } from "./components/EndCard"
 import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, Sequence, useCurrentFrame, interpolate, useVideoConfig } from "remotion"
@@ -19,7 +20,6 @@ import { PriceTrendLine } from "./charts/PriceTrendLine"
 import { CompsBar, type CompRow } from "./charts/CompsBar"
 import { DaysOnMarketBars } from "./charts/DaysOnMarketBars"
 import { AffordabilityDonut, type DonutSegmentInput } from "./charts/AffordabilityDonut"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 import { cinemaDisclosureStyle, slideDisclosureText } from "../lib/video/cinema-finish"
 
 interface Brand {
@@ -124,13 +124,16 @@ export const CMAReel: React.FC<CMAReelProps> = (props) => {
       </Slide>
 
       {/* CTA */}
-      <Sequence from={690} durationInFrames={30}>
-        <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", padding: 80 }}>
-          <div style={{ color: "#fff", fontSize: 48, fontWeight: 800, fontFamily: "system-ui", textAlign: "center" }}>{props.ctaLabel}</div>
-          {brand.agentName && <div style={{ color: brand.accentColor, fontSize: 28, fontFamily: "system-ui", marginTop: 12 }}>{brand.agentName}</div>}
-          <QrOutroBadge qrCodeDataUrl={props.qrCodeDataUrl} caption={props.qrCaption ?? "Scan for your home value"}
-            primaryColor={brand.primaryColor} accentColor={brand.accentColor} mlsClean={props.mlsClean} />
-        </AbsoluteFill>
+      <Sequence from={690} durationInFrames={120}>
+        {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
+        <EndCard
+          brand={brand}
+          headline={props.ctaLabel}
+          subline={brand.agentName}
+          qrCodeDataUrl={props.qrCodeDataUrl}
+          qrCaption={props.qrCaption ?? "Scan for your home value"}
+          mlsClean={props.mlsClean}
+        />
       </Sequence>
 
       {/* Persistent brand footer.
@@ -142,6 +145,8 @@ export const CMAReel: React.FC<CMAReelProps> = (props) => {
           disclosure line on the safe inset at the caption step (cinemaDisclosureStyle), composed
           once (slideDisclosureText — the mark shows unless the brand opts out), with the data
           attribution one line above it. */}
+      {/* Until the end card, which carries the brand and the mark itself. */}
+      <Sequence from={0} durationInFrames={690} layout="none">
       <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height), color: "#fff", fontFamily: "system-ui", pointerEvents: "none" }}>
         {/* LANE 74D — the comps this reel displays (price trend / comps-bar /
             affordability) are RentCast/BatchData/IDX-fed data, same legal
@@ -155,6 +160,7 @@ export const CMAReel: React.FC<CMAReelProps> = (props) => {
         )}
         {disclosure}
       </div>
+      </Sequence>
 
       {/* NO CAPTION LAYER (wave 62) — see the CMAReelProps note above:
           genuinely silent data reel, no narration script exists upstream. */}

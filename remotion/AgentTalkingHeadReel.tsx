@@ -44,11 +44,11 @@
  * Fair Housing + Them-First check at preset save). This composition
  * trusts what it's handed and DOES NOT redraft on its own.
  */
+import { EndCard } from "./components/EndCard"
 import React from "react"
 import { Audio, Video } from "@remotion/media"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { SafeImg } from "./components/SafeImg"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 import { BrollLayer } from "./_BrollLayer"
 import { CaptionLayer } from "./components/CaptionLayer"
 import { LowerThird } from "./components/LowerThird"
@@ -398,44 +398,15 @@ export const AgentTalkingHeadReel: React.FC<AgentTalkingHeadReelProps> = ({
       {/* OUTRO — 12-14s. CTA + phone + EHO mark. Solid brand
           background so the avatar-to-card transition is clean. */}
       <Sequence from={COVER + BODY} durationInFrames={OUTRO}>
-        <SceneFade>
-        <AbsoluteFill style={{
-          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-          padding: 64, textAlign: "center", backgroundColor: brand.primaryColor, color: "#fff",
-        }}>
-          <div style={{ fontSize: 72, fontWeight: 800, lineHeight: 1.05, marginBottom: 32 }}>
-            {ctaLabel}
-          </div>
-          {brand.agentPhone && (
-            <div style={{ fontSize: 36, color: brand.accentColor, fontWeight: 700 }}>
-              {brand.agentPhone}
-            </div>
-          )}
-          <div style={{
-            // Wave 87 — the Equal Housing / license line is a DISCLOSURE: it
-            // sat 24 px from the edge in 14 px type at 55 % — inside the
-            // platform UI band and unreadable on a phone. Now on the safe
-            // bottom inset, at the scale's caption step, at readable contrast.
-            position: "absolute", bottom: safe.bottom, left: safe.left, right: safe.right,
-            textAlign: "center", fontSize: type.caption, opacity: 0.8, letterSpacing: 1, lineHeight: 1.5,
-          }}>
-            {brand.brokerageName}
-            {showEho && " · Equal Housing Opportunity"}
-            {brand.licenseLine && (
-              <>
-                <br/>
-                {brand.licenseLine}
-              </>
-            )}
-          </div>
-          <QrOutroBadge
-            qrCodeDataUrl={qrCodeDataUrl}
-            caption={qrCaption ?? "Scan to connect"}
-            primaryColor={brand.primaryColor}
-            accentColor={brand.accentColor}
-          />
-        </AbsoluteFill>
-        </SceneFade>
+        {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
+        <EndCard
+          brand={{ ...brand, showEhoMark: showEho }}
+          headline={ctaLabel}
+          subline={brand.agentName}
+          detail={qrCodeDataUrl ? null : (brand.agentPhone)}
+          qrCodeDataUrl={qrCodeDataUrl}
+          qrCaption={qrCaption ?? "Scan to connect"}
+        />
       </Sequence>
 
       {/* Total duration sanity sentinel. */}

@@ -336,6 +336,8 @@ export interface CompositionDurationSpec {
   introFrames: number
   /** Brand chrome after the body (outro/CTA tile), in frames. */
   outroFrames: number
+  /** True → the end card has the 2 s ad variant (see adTrimFrames). */
+  adCut?: boolean
   /**
    * `narration` — the body is computed from the narration (the rule).
    * `fixed` — the composition has nothing to derive a body from (a silent
@@ -412,7 +414,7 @@ export const COMPOSITION_DURATION_RULES: Record<string, CompositionDurationSpec>
   // (the outro tile + the logo_outro stitch), and no brand_intro clip is
   // stitched in front (compositionKeepsBrandIntro → render-decision.ts
   // stitchedIntroCategory). Speech starts at frame 0.
-  AgentTalkingHeadReel:  { purpose: "welcome", alsoServes: ["seller_update"], host: "avatar", introFrames: 0, outroFrames: 60, bodyMode: "narration", hookFirst: true },
+  AgentTalkingHeadReel:  { purpose: "welcome", alsoServes: ["seller_update"], host: "avatar", introFrames: 0, outroFrames: 120, adCut: true, bodyMode: "narration", hookFirst: true },
   // WAVE 89 (lane 89F — 87D2's open item: "other avatar-host compositions still
   // open on a 2-3 s cover plus a stitched brand intro"). The PiP family's cover
   // IS its hook — the title card is the on-screen promise ("Three things to
@@ -426,35 +428,35 @@ export const COMPOSITION_DURATION_RULES: Record<string, CompositionDurationSpec>
   // ones over it), and no scroll-purpose composition gets a brand_intro clip
   // stitched in front (SEATED_PURPOSES / compositionKeepsBrandIntro below —
   // render-decision.ts stitchedIntroCategory is the ONE decision).
-  MarketUpdateReel:      { purpose: "market_update", host: "avatar", introFrames: 60, outroFrames: 60, bodyMode: "narration" },
-  EquityReportReel:      { purpose: "anniversary_equity", host: "avatar", introFrames: 60, outroFrames: 120, bodyMode: "narration" },
-  AgentExplainerReel:    { purpose: "explainer", alsoServes: ["lead_reel"], host: "avatar", introFrames: 60, outroFrames: 90, bodyMode: "narration" },
-  ExplainerAnimReel:     { purpose: "explainer", host: "avatar", introFrames: 60, outroFrames: 90, bodyMode: "narration" },
-  TeammateExplainerReel: { purpose: "explainer", host: "avatar", introFrames: 60, outroFrames: 90, bodyMode: "narration" },
+  MarketUpdateReel:      { purpose: "market_update", host: "avatar", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration" },
+  EquityReportReel:      { purpose: "anniversary_equity", host: "avatar", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration" },
+  AgentExplainerReel:    { purpose: "explainer", alsoServes: ["lead_reel"], host: "avatar", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration" },
+  ExplainerAnimReel:     { purpose: "explainer", host: "avatar", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration" },
+  TeammateExplainerReel: { purpose: "explainer", host: "avatar", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration" },
   // ── Voiceover-hosted ──
   // Wave 80C: the silent cover and the "recorded for" end card ARE this
   // composition's bookends, read from the ONE memory timeline constant so the
   // body-visual plan's intro/body/outro split and memoryVideoChapterLayout
   // agree by construction (30 fps is the registered geometry).
-  MemoryVideoReel:           { purpose: "memory", host: "voiceover", introFrames: MEMORY_VIDEO_COVER_SECONDS * 30, outroFrames: MEMORY_VIDEO_OUTRO_SECONDS * 30, bodyMode: "narration", multiClip: true, durationFromProps: (props, fps) => memoryVideoDurationFrames(props as unknown as MemoryVideoTimelineProps, fps) },
-  JustListedReel:            { purpose: "listing_promo", host: "voiceover", introFrames: 60, outroFrames: 120, bodyMode: "narration", narrationFrom: "cover", bodyTail: { frames: 120, treatment: "stat_card", what: "OfferBeat — price, one action, QR over the hero photo" } },
-  JustListedReelSquare:      { purpose: "listing_promo", host: "voiceover", introFrames: 60, outroFrames: 60, bodyMode: "narration", narrationFrom: "cover" },
-  JustListedReelHorizontal:  { purpose: "listing_promo", host: "voiceover", introFrames: 90, outroFrames: 90, bodyMode: "narration", narrationFrom: "cover", bodyTail: { frames: 120, treatment: "brand_card", what: "SPLIT FACTS — the agent identity card" } },
-  JustSoldReelSquare:        { purpose: "listing_promo", host: "voiceover", introFrames: 60, outroFrames: 60, bodyMode: "narration", narrationFrom: "cover" },
-  ComingSoonReel:            { purpose: "listing_promo", host: "voiceover", introFrames: 90, outroFrames: 60, bodyMode: "narration", narrationFrom: "cover" },
-  OpenHouseAnnounceReel:     { purpose: "listing_promo", host: "voiceover", introFrames: 90, outroFrames: 60, bodyMode: "narration", narrationFrom: "cover" },
-  PhotoWalkthroughReel:      { purpose: "photo_walkthrough", host: "voiceover", introFrames: 60, outroFrames: 90, bodyMode: "narration", narrationFrom: "cover" },
-  NeighborhoodSpotlightReel: { purpose: "neighborhood_spotlight", host: "voiceover", introFrames: 90, outroFrames: 60, bodyMode: "narration", narrationFrom: "cover" },
-  TestimonialReel:           { purpose: "testimonial", host: "voiceover", introFrames: 60, outroFrames: 60, bodyMode: "narration" },
-  NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 120, bodyMode: "narration", narrationFrom: "cover" },
-  PartnersMeetingReel:       { purpose: "partners_meeting", host: "voiceover", introFrames: 75, outroFrames: 45, bodyMode: "narration", narrationFrom: "cover" },
+  MemoryVideoReel:           { purpose: "memory", host: "voiceover", introFrames: MEMORY_VIDEO_COVER_SECONDS * 30, outroFrames: MEMORY_VIDEO_OUTRO_SECONDS * 30, adCut: true, bodyMode: "narration", multiClip: true, durationFromProps: (props, fps) => memoryVideoDurationFrames(props as unknown as MemoryVideoTimelineProps, fps) },
+  JustListedReel:            { purpose: "listing_promo", host: "voiceover", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration", narrationFrom: "cover", bodyTail: { frames: 120, treatment: "stat_card", what: "OfferBeat — price, one action, QR over the hero photo" } },
+  JustListedReelSquare:      { purpose: "listing_promo", host: "voiceover", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration", narrationFrom: "cover" },
+  JustListedReelHorizontal:  { purpose: "listing_promo", host: "voiceover", introFrames: 90, outroFrames: 120, adCut: true, bodyMode: "narration", narrationFrom: "cover", bodyTail: { frames: 120, treatment: "brand_card", what: "SPLIT FACTS — the agent identity card" } },
+  JustSoldReelSquare:        { purpose: "listing_promo", host: "voiceover", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration", narrationFrom: "cover" },
+  ComingSoonReel:            { purpose: "listing_promo", host: "voiceover", introFrames: 90, outroFrames: 120, adCut: true, bodyMode: "narration", narrationFrom: "cover" },
+  OpenHouseAnnounceReel:     { purpose: "listing_promo", host: "voiceover", introFrames: 90, outroFrames: 120, adCut: true, bodyMode: "narration", narrationFrom: "cover" },
+  PhotoWalkthroughReel:      { purpose: "photo_walkthrough", host: "voiceover", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration", narrationFrom: "cover" },
+  NeighborhoodSpotlightReel: { purpose: "neighborhood_spotlight", host: "voiceover", introFrames: 90, outroFrames: 120, adCut: true, bodyMode: "narration", narrationFrom: "cover" },
+  TestimonialReel:           { purpose: "testimonial", host: "voiceover", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration" },
+  NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 120, adCut: true, bodyMode: "narration", narrationFrom: "cover" },
+  PartnersMeetingReel:       { purpose: "partners_meeting", host: "voiceover", introFrames: 75, outroFrames: 120, adCut: true, bodyMode: "narration", narrationFrom: "cover" },
   ProductPromoReel:          { purpose: "product_demo", host: "voiceover", introFrames: 0, outroFrames: 120, bodyMode: "narration", note: "the hook shot is narrated, so it is part of the body; only the CTA tile is chrome" },
   // Wave 159 (159V): the full presentation — its length is its own planned timeline (cards + chapters + call to action).
   FullListingPresentation:   { purpose: "listing_presentation_full", host: "voiceover", introFrames: 90, outroFrames: 240, bodyMode: "narration", multiClip: true, durationFromProps: (props, fps) => fullPresentationTimeline(props as Parameters<typeof fullPresentationTimeline>[0], fps).totalFrames, note: "the approved chapter clips end to end; each chapter carries its own narration and captions" },
   ListingSectionReel:        { purpose: "listing_presentation_section", host: "voiceover", introFrames: 0, outroFrames: 0, bodyMode: "narration", note: "a single continuous slide — no chrome tiles of its own" },
   // ── Fixed — nothing to derive a body from (published exclusions) ──
-  CMAReel:                   { purpose: "cma", host: "silent", introFrames: 90, outroFrames: 30, bodyMode: "fixed", note: "silent chart reel: four 150-frame slides size it (finish-spec captions:false)" },
-  AffordabilitySnapshotReel: { purpose: "buyer_match", host: "silent", introFrames: 90, outroFrames: 90, bodyMode: "fixed", note: "on-screen copy, no generated script: three 90-frame example tiles size it" },
+  CMAReel:                   { purpose: "cma", host: "silent", introFrames: 90, outroFrames: 120, adCut: true, bodyMode: "fixed", note: "silent chart reel: four 150-frame slides size it (finish-spec captions:false)" },
+  AffordabilitySnapshotReel: { purpose: "buyer_match", host: "silent", introFrames: 90, outroFrames: 120, adCut: true, bodyMode: "fixed", note: "on-screen copy, no generated script: three 90-frame example tiles size it" },
   ListingPresentationSlide:  { purpose: "listing_presentation_section", host: "avatar", introFrames: 0, outroFrames: 0, bodyMode: "fixed", note: "a slide COMPONENT reused inside ListingSectionReel; the wrapper is sized, the slide is not" },
   BuyerConsultationSlide:    { purpose: "listing_presentation_section", host: "avatar", introFrames: 0, outroFrames: 0, bodyMode: "fixed", note: "lib/buyer-consultation/consultation-render.ts pins the PIP window to the registered frames" },
 }
@@ -533,9 +535,16 @@ export function compositionKeepsBrandIntro(compositionId: string | null | undefi
   return !purposeOpensOnHook(spec.purpose)
 }
 
-export function compositionBookends(compositionId: string): { introFrames: number; outroFrames: number } {
+export function compositionBookends(compositionId: string, props?: Record<string, unknown> | null): { introFrames: number; outroFrames: number } {
   const spec = COMPOSITION_DURATION_RULES[compositionId]
-  return spec ? { introFrames: spec.introFrames, outroFrames: spec.outroFrames } : { introFrames: 0, outroFrames: 0 }
+  return spec ? { introFrames: spec.introFrames, outroFrames: spec.outroFrames - adTrimFrames(compositionId, props) } : { introFrames: 0, outroFrames: 0 }
+}
+
+/** The paid-ad variant of the end card (`adCut`) holds 2 s: the same timeline, ending that much sooner. 0 for the
+ *  organic video, and for a composition with no ad variant (which the ad planner therefore still refuses). */
+export function adTrimFrames(compositionId: string, props: Record<string, unknown> | null | undefined, fps = 30): number {
+  const spec = COMPOSITION_DURATION_RULES[compositionId]
+  return spec?.adCut && props?.adCut === true ? Math.max(0, spec.outroFrames - 2 * fps) : 0
 }
 
 /**
@@ -1066,9 +1075,9 @@ export function renderedCompositionSeconds(
 export function durationMetadata(compositionId: string) {
   const own = COMPOSITION_DURATION_RULES[compositionId]?.durationFromProps
   return ({ props }: { props: Record<string, unknown> }): { durationInFrames: number; width?: number; height?: number } => {
-    const durationInFrames = own
+    const durationInFrames = (own
       ? own(props, geometryFor(compositionId)?.fps ?? 30)
-      : planDurationForProps(compositionId, props).durationInFrames
+      : planDurationForProps(compositionId, props).durationInFrames) - adTrimFrames(compositionId, props)
     // ONE MASTER, FOUR FRAMES (wave 159, lane ZV). A render whose props name an ad placement is re-framed to it here — the
     // same calculateMetadata every composition already mounts — so the placement set is one composition rendered four
     // times, never four compositions. No placement (or an unknown one) → the registered geometry stands, unchanged.

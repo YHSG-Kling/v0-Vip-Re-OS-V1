@@ -31,13 +31,13 @@
  * payment makes the path feel reachable. This is the move no
  * competitor codifies into their content engine.
  */
+import { EndCard } from "./components/EndCard"
 import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { cinemaDisclosureStyle, cinemaFrame } from "../lib/video/cinema-finish"
 import { SafeImg } from "./components/SafeImg"
 import { ContextCueRow } from "./_BrollLayer"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 
 export interface AffordabilityExample {
   /** Property address line — terse. */
@@ -114,8 +114,8 @@ export interface AffordabilitySnapshotReelProps {
 const FPS    = 30
 const COVER  = 3  * FPS
 const PER    = 3  * FPS  // 3s per example × 3 = 9s
-const CTA    = 3  * FPS
-const TOTAL  = COVER + PER * 3 + CTA  // 450 frames = 15s
+const CTA    = 4  * FPS  // the one brand end card (wave 160)
+const TOTAL  = COVER + PER * 3 + CTA  // 480 frames = 16s
 
 const ExampleCard: React.FC<{
   ex:            AffordabilityExample
@@ -254,41 +254,23 @@ export const AffordabilitySnapshotReel: React.FC<AffordabilitySnapshotReelProps>
       ))}
 
       {/* CTA — last 3s. */}
+      {/* The source facts ride the body; the end card holds only the brand, the action and the band. */}
+      <Sequence from={COVER} durationInFrames={PER * 3}>
+        <ContextCueRow cues={cues} accentColor={brand.accentColor} position="bottom" />
+      </Sequence>
+
       <Sequence from={COVER + PER * 3} durationInFrames={CTA}>
-        <AbsoluteFill style={{
-          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-          padding: 64, textAlign: "center", backgroundColor: brand.primaryColor, color: "#fff",
-        }}>
-          <div style={{ fontSize: 60, fontWeight: 800, lineHeight: 1.1, marginBottom: 20 }}>
-            {finalCta}
-          </div>
-          <div style={{ fontSize: 28, color: brand.accentColor, fontWeight: 700 }}>{agentName}</div>
-          {agentPhone && (
-            <div style={{ fontSize: 22, color: "#fff", opacity: 0.85, marginTop: 10 }}>{agentPhone}</div>
-          )}
-          <ContextCueRow cues={cues} accentColor={brand.accentColor} position="bottom" />
-          {/* Wave 89 — the disclosure on the safe bottom inset at the caption
-              step (cinemaDisclosureStyle); it was 24 px from the edge in 14 px type.
-              WAVE 91 (lane 91E — the real render, after2-AffordabilitySnapshotReel-outro.png):
-              the rate assumption stood a FIXED two lines above this block, and a real-length
-              brokerage line wraps to three, so the assumption printed across the brokerage
-              name. It is now the block's first line — one bottom-anchored stack that grows
-              upward with whatever the disclosure wraps to. */}
-          <div style={{ position: "absolute", ...disclosure }}>
-            {ratesAssumption && (
-              <div style={{ letterSpacing: 1, marginBottom: Math.round(disclosure.fontSize * 0.5) }}>{ratesAssumption}</div>
-            )}
-            {brand.brokerageName}{showEho && " · Equal Housing Opportunity"}
-            {brand.licenseLine && (
-              <>
-                <br/>
-                {brand.licenseLine}
-              </>
-            )}
-          </div>
-          <QrOutroBadge qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan for your home value"}
-            primaryColor={brand.primaryColor} accentColor={brand.accentColor} mlsClean={mlsClean} />
-        </AbsoluteFill>
+        {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
+        <EndCard
+          brand={{ ...brand, showEhoMark: showEho }}
+          headline={finalCta}
+          subline={agentName}
+          detail={qrCodeDataUrl && !mlsClean ? null : (agentPhone)}
+          footer={ratesAssumption}
+          qrCodeDataUrl={qrCodeDataUrl}
+          qrCaption={qrCaption ?? "Scan for your home value"}
+          mlsClean={mlsClean}
+        />
       </Sequence>
 
       <Sequence from={TOTAL - 1} durationInFrames={1}>

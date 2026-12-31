@@ -27,20 +27,17 @@
  * CALLER (not this composition) verifies the listing's Clear
  * Cooperation status before queuing the render.
  */
+import { EndCard } from "./components/EndCard"
 import React from "react"
-import { Audio, Video } from "@remotion/media"
+import { Audio } from "@remotion/media"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
 import { compositionBookends } from "../lib/video/duration-model"
 import { SafeImg } from "./components/SafeImg"
 import { ContextCueRow, PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
-import { QrOutroBadge, shouldRenderQrBadge } from "./components/QrOutroBadge"
 import { CaptionLayer } from "./components/CaptionLayer"
-import { AdPlacementChrome } from "./components/AdPlacementChrome"
-import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { brollMountWindows, fitBodyVisualPlan, type BodyVisualPlan } from "../lib/video/body-visual-model"
-import { cinemaDisclosureStyle, cinemaEndCardSideInset } from "../lib/video/cinema-finish"
 
 export interface ComingSoonReelProps {
   /** Property address line. NULL when the brokerage wants a
@@ -253,59 +250,15 @@ export const ComingSoonReel: React.FC<ComingSoonReelProps> = ({
           headline ran UNDER the tracked QR badge; with a QR on the card the copy is padded out
           of the badge's column (cinemaEndCardSideInset). */}
       <Sequence from={COVER + BODY} durationInFrames={CTA}>
-        <AbsoluteFill style={{
-          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-          padding: shouldRenderQrBadge({ qrCodeDataUrl, mlsClean }) ? `64px ${cinemaEndCardSideInset(width, height)}px` : 64,
-          textAlign: "center", backgroundColor: brand.primaryColor, color: "#fff",
-        }}>
-          {(avatarVideoUrl || agentPhotoUrl) && (
-            <div style={{
-              width: 140, height: 140, borderRadius: 70, marginBottom: 20,
-              boxShadow: `0 0 0 4px ${brand.accentColor}`,
-              overflow: "hidden", backgroundColor: brand.primaryColor,
-            }}>
-              {avatarVideoUrl ? (
-                // trimBefore counts SOURCE frames, and the enclosing
-                // <Sequence from={COVER + BODY}> already offsets this child's
-                // clock — trimBefore={COVER + BODY} therefore skipped 10s of an
-                // opt-in PIP clip whose content starts at source frame 0 (the
-                // D-ID convention AgentTalkingHeadReel.tsx models with
-                // trimBefore={0}); no producer authors a full-reel-spanning
-                // avatar for this composition (requires_did_avatar=false in the
-                // registry; promo-composition stages avatarVideoUrl:null).
-                // MarketUpdateReel / ExplainerAnimReel differ on purpose — they
-                // slice one continuous narration track across consecutive
-                // sequences by absolute frame ranges.
-                <Video src={avatarVideoUrl} objectFit="cover"
-                  trimBefore={0} trimAfter={CTA}
-                  style={{ width: "100%", height: "100%" }} />
-              ) : (
-                <SafeImg src={agentPhotoUrl as string} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-              )}
-            </div>
-          )}
-          <div style={{ fontSize: 52, fontWeight: 800, lineHeight: 1.05, marginBottom: 16 }}>
-            {finalCta}
-          </div>
-          <div style={{ fontSize: 28, color: brand.accentColor, fontWeight: 700 }}>{agentName}</div>
-          {/* Wave 89 — the disclosure on the safe bottom inset at the caption
-              step (cinemaDisclosureStyle); it was 24 px from the edge in 14 px type. */}
-          <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height) }}>
-            {brand.brokerageName}{showEho && " · Equal Housing Opportunity"}
-            {brand.licenseLine && (
-              <>
-                <br/>
-                {brand.licenseLine}
-              </>
-            )}
-          </div>
-          <QrOutroBadge qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan to see the listing"}
-            primaryColor={brand.primaryColor} accentColor={brand.accentColor} mlsClean={mlsClean} />
-          {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2b, P2-5): this reel's avatar appears ON the CTA card, so the line
-              rides the card it appears on — every frame of it (the Sequence's own clock; remotion/components/AdPlacementChrome.tsx). */}
-          <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={showEho}
-            accentColor={brand.accentColor} hiddenFromFrame={CTA} presenterDisclosure={presenterDisclosureOf({ presenter })} />
-        </AbsoluteFill>
+        {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
+        <EndCard
+          brand={{ ...brand, showEhoMark: showEho }}
+          headline={finalCta}
+          subline={agentName}
+          qrCodeDataUrl={qrCodeDataUrl}
+          qrCaption={qrCaption ?? "Scan to see the listing"}
+          mlsClean={mlsClean}
+        />
       </Sequence>
 
       <Sequence from={durationInFrames - 1} durationInFrames={1}>
