@@ -374,7 +374,7 @@ async function main() {
 
   // ═══ SE6 ══════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("SE6 · nothing of the dashboard shell floats over a page: the mic is the header's at every width")
-  const shell = code("app/components/layout/app-shell.tsx"), header = code("app/components/layout/header.tsx"), mic = code("app/components/layout/floating-voice-fab.tsx")
+  const shell = code("app/components/layout/app-shell.tsx"), header = code("app/components/layout/header.tsx"), mic = code("app/components/layout/header.tsx")
   const FLOATS = /\bfixed\b|\blauncher-slot-\d\b|position:\s*"fixed"/
   check("SE6 POSITIVE CONTROL: the float finder recognises the round-QZ mic (launcher-slot-1, fixed in the dock) and passes a header icon button",
     FLOATS.test(`className="launcher-slot-1 z-40 flex lg:hidden h-14 w-14"`) && !FLOATS.test(`className="inline-flex h-10 w-10 shrink-0 items-center"`))

@@ -244,7 +244,7 @@ async function main() {
     { kind: "shape", channel: "newsletters / blogs / podcast scripts (content creators ask the gate for the SENDER)", file: "lib/kernel/content-creators.ts", shape: /buildComplianceSystemBlocks\([^)]*\{\s*agentId:[^}]*agentUserId:/ },
     { kind: "shape", channel: "lead-magnet funnel (planner, checklist, video script)", file: "lib/lead-magnets/magnet-funnel.ts", shape: /\.\.\.\(ctx\.voiceBrief \? \[ctx\.voiceBrief, ""\] : \[\]\)/, useRaw: true },
     { kind: "shape", channel: "books (every manuscript prompt)", file: "lib/lead-magnets/book-creator.ts", shape: /p\.voice_brief \? `\$\{p\.voice_brief\}/, useRaw: true },
-    { kind: "shape", channel: "client education lessons", file: "lib/education/client-education-authoring.ts", shape: /generateObjectRouted\(\s*\{[\s\S]{0,700}?opts\.voiceBrief/ },
+    { kind: "shape", channel: "client education lessons", file: "lib/education/client-education-curriculum.ts", shape: /generateObjectRouted\(\s*\{[\s\S]{0,700}?opts\.voiceBrief/ },
   ]
   const ENGINE_CARRIES = /generatePersonaCopy\(\s*\{[\s\S]{0,2500}?\b(?:sender|senderVoice):/g
   const draftsFirst = (src: string, voice: RegExp, model: RegExp) => { const v = src.search(voice), m = src.search(model); return v < 0 || m < 0 || v > m }

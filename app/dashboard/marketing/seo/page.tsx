@@ -14,7 +14,7 @@ import {
   AiCitationVisibilityCard,
   type CitationObservationRow,
 } from "@/app/dashboard/intelligence/components/ai-citation-visibility-card"
-import { CitationShareCard } from "./citation-share-card"
+import { CitationShareCard } from "./landing-citation-card"
 import { LandingCitationCard, type LandingCitationRow } from "./landing-citation-card"
 import type { ShareObservationRow } from "@/lib/geo/citation-share"
 import {
@@ -22,7 +22,7 @@ import {
 } from "@/lib/geo/citation-scope"
 import { loadTenantMarkets, primaryMarketLabel } from "@/lib/geo/tenant-markets"
 import { loadSearchVisibility } from "@/lib/geo/search-visibility"
-import { SearchVisibilityCard } from "./search-visibility-card"
+import { SearchVisibilityCard } from "./landing-citation-card"
 
 export const metadata = {
   title: "SEO / GEO | Marketing",

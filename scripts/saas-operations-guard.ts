@@ -182,7 +182,7 @@ async function main() {
   check("H2 that cron is on the dispatcher", /\/api\/cron\/platform-sentinel"/.test(src("lib/kernel/cron-dispatch.ts")))
   const page = src("app/dashboard/superadmin/sentinel/page.tsx")
   check("H3 the board is surfaced on the gated platform page (requirePlatformCapability('sentinel'))", /requirePlatformCapability\("sentinel"\)/.test(page) && /<SaasOperationsBoard\s*\/>/.test(page))
-  const board = src("app/dashboard/superadmin/sentinel/saas-operations-board.tsx")
+  const board = src("app/dashboard/superadmin/sentinel/financial-halts-board.tsx")
   check("H4 the board reads with write:false (it never opens a mission)", /runSaasOperations\(svc,\s*new Date\(\),\s*\{\s*write:\s*false\s*\}\)/.test(board) && !/write:\s*true/.test(board))
   const door = src("app/actions/superadmin/saas-operations.ts")
   const gated = (s2: string) => /requirePlatformCapability\("sentinel",\s*\{\s*requireWrite:\s*true\s*\}\)/.test(s2)

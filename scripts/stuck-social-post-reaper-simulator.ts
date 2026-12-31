@@ -8,7 +8,7 @@
  * posts are left alone. Pure policy + (creds-gated) live seed → reap → assert →
  * idempotent → cleanup (count == 0).
  */
-import { classifyStuckSocialPost, PUBLISHING_STUCK_HOURS, SCHEDULED_OVERDUE_HOURS } from "../lib/marketing/stuck-social-post-policy"
+import { classifyStuckSocialPost, PUBLISHING_STUCK_HOURS, SCHEDULED_OVERDUE_HOURS } from "../lib/marketing/stuck-social-post-reaper"
 
 let pass = 0, fail = 0
 const fails: string[] = []

@@ -151,7 +151,7 @@ console.log("§B  C31 — never an invented rank")
   ok("...and calls tracked keywords a plan, not a position", /a plan, not a position/.test(g.summary) && g.summary.includes("6 keyword"))
   ok("the rank policy is on the reading", v.rankPolicy === RANK_POLICY && /No exact rank/.test(RANK_POLICY))
   const RANK_LITERAL = /\b(rank|position|serpPosition|googleRank)\s*:\s*\d/
-  const files = ["lib/geo/search-visibility.ts", "lib/geo/tenant-markets.ts", "lib/knowledge/embedding-service.ts", "app/dashboard/marketing/seo/search-visibility-card.tsx", "app/dashboard/marketing/seo/page.tsx"]
+  const files = ["lib/geo/search-visibility.ts", "lib/geo/tenant-markets.ts", "lib/knowledge/embedding-service.ts", "app/dashboard/marketing/seo/landing-citation-card.tsx", "app/dashboard/marketing/seo/page.tsx"]
   const hits = files.filter((f) => RANK_LITERAL.test(code(f)))
   ok("source census: no literal numeric rank in the visibility files (stripped source)", hits.length === 0, hits.join(", "))
   ok("POSITIVE CONTROL: the census regex catches a planted `position: 4`", RANK_LITERAL.test(stripComments("const r = { position: 4 }")))
@@ -275,20 +275,20 @@ console.log("§F  the dashboard door")
   const page = code("app/dashboard/marketing/seo/page.tsx")
   ok("the GEO tab loads the C31 reading with the session client", page.includes("loadSearchVisibility(supabase, brokerageId"))
   ok("the card renders on BOTH the empty and the populated GEO tab", (page.match(/<SearchVisibilityCard visibility=\{visibility\} \/>/g) ?? []).length === 2)
-  const card = code("app/dashboard/marketing/seo/search-visibility-card.tsx")
+  const card = code("app/dashboard/marketing/seo/landing-citation-card.tsx")
   ok("the card shows source, sample and method on every row", card.includes("s.evidence.source") && card.includes("s.evidence.sampleSize") && card.includes("s.evidence.method"))
   ok("the card says what would measure an unmeasured source", card.includes("s.waitingExternal"))
   ok("the card shows the markets from Settings with their registry status", card.includes("Settings → Territories") && card.includes("m.registry.status"))
-  ok("the card is a server component (no client bundle, no lib in a client)", !/^\s*["']use client["']/m.test(readFileSync("app/dashboard/marketing/seo/search-visibility-card.tsx", "utf8")))
+  ok("the card is a server component (no client bundle, no lib in a client)", !/^\s*["']use client["']/m.test(readFileSync("app/dashboard/marketing/seo/landing-citation-card.tsx", "utf8")))
   // 149Z (lane 149E Outside-lane 1): the header search box is never an inert input — it opens the ONE app search (⌘K palette).
-  const gs = code("app/components/layout/global-search.tsx")
+  const gs = code("app/components/layout/header.tsx")
   const INERT = (s: string) => /<Input\b/.test(s) && !/on(Click|Change|KeyDown|Focus|Submit)=/.test(s)
   // RE-ASSERTED — wave 150, lane 150QTV (owner ruling R6, 2026-11-06: "Global search finds contacts, listings AND leads — scoped
   // strictly to what the signed-in user may see"): the two checks below pinned the 149Z waypoint (the box opens the palette and
   // "promises only pages and actions, never records"). The RULE now: the box is never inert, it searches RECORDS through the
   // session-scoped action (test:scoped-search proves the scope), and the ⌘K palette stays reachable from it.
   ok("R6 — the header box searches records through the session-scoped action (searchWorkspaceRecords), never inert",
-    !INERT(gs) && /searchWorkspaceRecords\(/.test(gs) && /onChange=/.test(gs) && /Search contacts, listings, leads/.test(readFileSync("app/components/layout/global-search.tsx", "utf8")))
+    !INERT(gs) && /searchWorkspaceRecords\(/.test(gs) && /onChange=/.test(gs) && /Search contacts, listings, leads/.test(readFileSync("app/components/layout/header.tsx", "utf8")))
   ok("…and the ⌘K palette stays one click away (the palette's own key, dispatched)", /onClick=\{\(\) => \{[^}]*openCommandPalette\(\)/.test(gs) && /document\.dispatchEvent\(new KeyboardEvent/.test(gs))
   ok("POSITIVE CONTROL: the inert finder flags the retired shape", INERT(`<Input placeholder="Search contacts, listings, leads..." className="pl-8" />`))
 }

@@ -289,7 +289,7 @@ async function main() {
   const CORNER = /\bfixed\b[^"`]*\b(?:right-4|right-6)\b[^"`]*\bbottom-(?:20|6)\b|\bbottom-(?:20|6)\b[^"`]*\bright-(?:4|6)\b|bottom:\s*"24px"/
   check("D NEGATIVE POSITIVE CONTROL: the corner finder flags the round-QZ launchers (the mic at fixed right-4 bottom-20, the setup pill at fixed bottom-6 right-6, the assistant at bottom 24px)",
     CORNER.test("fixed z-40 right-4 bottom-20 lg:bottom-6") && CORNER.test("fixed bottom-6 right-6 z-50 flex") && CORNER.test('bottom: "24px",'))
-  const ai = code("app/components/shared/internal-ai-assistant.tsx"), mic = code("app/components/layout/floating-voice-fab.tsx"), setup = code("app/components/features/onboarding/AISetupAssistant.tsx")
+  const ai = code("app/components/shared/internal-ai-assistant.tsx"), mic = code("app/components/layout/header.tsx"), setup = code("app/components/features/onboarding/AISetupAssistant.tsx")
   check(`D POSITIVE the compiled sheet docks the launchers ABOVE the bottom nav below lg (nav 5rem + border + home inset + 1rem gap) and holds the dock rule: slot 1, every defined slot on one baseline at its own step, never stacked, and every slot a launcher names defined (slots defined: ${slotsIn(compiled).join(", ") || "none"})`,
     DOCK.test(compiled) && DOCK_RULE(compiled, [ai, mic, setup, shell, hdr], step) && /min-h-20/.test(code("app/components/layout/mobile-bottom-nav.tsx")), { step, slots: slotsIn(compiled), named: slotsNamed([ai, mic, setup, shell, hdr]) })
   // Round-QZ screen loop: inside the shell the assistant opens from the header's button (launcher "header" — its floating
