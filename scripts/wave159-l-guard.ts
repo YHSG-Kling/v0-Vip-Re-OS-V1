@@ -777,7 +777,10 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   // approval TIME, so the fixture row carries one; J3 proves a row without it, or with an unreadable one, binds nothing.
   const approved = (d: any, over: Record<string, unknown> = {}) => ({ contract_type: d.approvalContractType ?? "subscription_agreement", version_label: d.versionLabel, content_sha256: d.sha256, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: "2026-12-30T12:00:00.000Z", ...over })
   const blanksOf = (d: any): string[] => agreement.openLegalBlanks?.(d.text, d.key) ?? ["openLegalBlanks did not load"]
-  const ready = (d: any) => blanksOf(d).length === 0 && Array.isArray(d.openPromises) && d.openPromises.length === 0
+  // STRICTER ASSERTION (legal r3b, owner 2026-12-31): a PLATFORM field the operator's record does not hold keeps a version from
+  // binding as an open blank does — DERIVED from the product's own fill (what it reports missing with no record given), never pinned.
+  const unrecordedOf = (d: any): string[] => (agreement.fillLegalRunTimeFields?.(d.text, d.key, {})?.missing ?? [{ fieldName: "fillLegalRunTimeFields did not load", group: "platform" }]).filter((m: any) => m.group === "platform").map((m: any) => m.fieldName)
+  const ready = (d: any) => blanksOf(d).length === 0 && unrecordedOf(d).length === 0 && Array.isArray(d.openPromises) && d.openPromises.length === 0
   const filledDoc = (d: any, over: Record<string, unknown> = {}) => { const t = fillBlanks(bare(d.text)); return { ...d, text: t, sha256: contentHash(t), openPromises: [], ...over } }
   const binding = (d: any, rows: any[]) => agreement.legalDocumentBinding(d, rows).binding as boolean
   check("J1 with no approval row, no document of the set binds", docs.length > 0 && docs.every((d) => !binding(d, [])))
@@ -794,10 +797,10 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
     check(`J2 STRICTER (B-22, the clause map): an exact approved, active, named-approver row binds exactly the ${eligible.length} of the ${typedKeys.length} typed documents that hold no open blank and no open promise (${bound.join(", ") || "none"}) and none of the other ${docs.length - eligible.length}`,
       typedKeys.length > 0 && bound.join() === eligible.join(), { bound, eligible, typedKeys })
     const unnamed = docs.filter((d) => d.approvalContractType !== null && !ready(d)).filter((d) => {
-      const why = String(agreement.legalDocumentBinding(d, [approved(d)]).reason ?? ""), b = blanksOf(d)
-      return !(b.length ? b.every((x) => why.includes(x)) : (d.openPromises ?? []).every((p: any) => why.includes(p.id)))
+      const why = String(agreement.legalDocumentBinding(d, [approved(d)]).reason ?? ""), b = blanksOf(d), u = unrecordedOf(d)
+      return !(b.length ? b.every((x) => why.includes(x)) : u.length ? u.every((x) => why.includes(x)) : (d.openPromises ?? []).every((p: any) => why.includes(p.id)))
     }).map((d) => d.key)
-    check("J2 STRICTER every typed document refused for that reason says why: each open blank named, or (no blank left) each open promise by its clause-map row", unnamed.length === 0, unnamed)
+    check("J2 STRICTER every typed document refused for that reason says why: each open blank named, or (no blank left) each platform field the operator's record does not hold, or (none) each open promise by its clause-map row", unnamed.length === 0, unnamed)
     // FIXTURE MOVED: the owner's rule itself (an exact row binds every TYPED document, and only those) is proven on the same texts
     // with their blanks filled and their promises kept — so the approval type stays the one thing that decides.
     const filled = docs.map((d) => filledDoc(d))
@@ -1174,6 +1177,85 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
   check("O2c the generator's per-document report says the promises through the survivor (its own spelling is gone, a tombstone names the survivor)",
     genUses(genSrc) && /SURVIVOR, lib\/legal\/subscription-agreement\.ts openPromiseSentences/.test(raw("scripts/generate-platform-legal-texts.ts")))
   check("O2c CONTROL the finder sees a report that maps the promises itself", !genUses(genSrc + "\n e.openPromises.map((p) => p.id)"))
+
+  // ── R3B (legal r3b, owner 2026-12-31: "fill in the blanks by using the information based on the account or intake form") ─────
+  // A field filled from a record is filled by ONE deterministic filler; a business term is never filled; nothing binds with a blank.
+  const fillFn = agreement.fillLegalRunTimeFields as ((t: string, k: string | null, v: Record<string, any>) => { text: string; sha256: string; fields: any[]; missing: Array<{ fieldName: string; group: string }> }) | undefined
+  const subVals = agreement.subscriberLegalFieldValues as ((i: any) => Record<string, any>) | undefined
+  const renamed = agreement.signedLegalNameChanged as ((s: unknown, n: string | null | undefined) => { signedAs: string; now: string } | null) | undefined
+  const runTime = (agreement.LEGAL_RUN_TIME_FIELDS ?? {}) as Record<string, readonly string[]>
+  if (typeof fillFn === "function" && typeof subVals === "function" && typeof renamed === "function" && texts.length) {
+    const v = (fieldName: string, value: string, sourceField = "a planted record") => ({ fieldName, value, confidence: "high", sourceField })
+    // The three groups, DERIVED from the published texts: business terms (still refused by openLegalBlanks with the document's key),
+    // subscriber fields and platform fields (what the fill reports missing, by group, when no record is given).
+    const groupC = new Set<string>(), groupA = new Set<string>(), groupB = new Set<string>()
+    for (const d of texts) {
+      for (const b of agreement.openLegalBlanks(d.text, d.key)) groupC.add(b)
+      for (const m of fillFn(d.text, d.key, {}).missing) (m.group === "subscriber" ? groupA : groupB).add(m.fieldName)
+    }
+    check(`R3B the published texts' blanks sort into three groups — ${groupA.size} subscriber (${[...groupA].join(", ")}), ${groupB.size} platform (${[...groupB].join(", ")}), ${groupC.size} business terms (${[...groupC].join(", ") || "none"}) — and no blank is in two`,
+      groupA.size > 0 && groupB.size > 0 && [...groupA].every((x) => !groupB.has(x) && !groupC.has(x)) && [...groupB].every((x) => !groupC.has(x)), { groupA: [...groupA], groupB: [...groupB], groupC: [...groupC] })
+    const allValues = Object.fromEntries([...groupA, ...groupB, ...groupC].map((n) => [n, v(n, `value of ${n}`)]))
+    const leftC = texts.filter((d) => agreement.openLegalBlanks(fillFn(d.text, d.key, allValues).text, d.key).length !== agreement.openLegalBlanks(d.text, d.key).length).map((d) => d.key)
+    check("R3B a business term is never filled, whatever value is passed for it: every one stays an open blank and keeps its document from binding", leftC.length === 0, leftC)
+    const planted = "Effective: [[EFFECTIVE_DATE]]. Notices: [[PLATFORM_NOTICE_EMAIL]]. Refunds: [[REFUND_POLICY]]."
+    const plantedFill = fillFn(planted, "subscription_agreement", { EFFECTIVE_DATE: v("EFFECTIVE_DATE", "January 2, 2027", "the moment of acceptance"), PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "notices@platform.example", "platform_settings"), REFUND_POLICY: v("REFUND_POLICY", "a planted refund term") })
+    check("R3B POSITIVE CONTROL the filler fills a declared field from its value and keeps the source (the form-fill shape), and the fingerprint is of the filled text — while the business term beside it stays blank",
+      plantedFill.text === "Effective: January 2, 2027. Notices: notices@platform.example. Refunds: [[REFUND_POLICY]]." && plantedFill.sha256 === contentHash(plantedFill.text)
+      && plantedFill.fields.length === 2 && plantedFill.fields.every((f: any) => f.confidence === "high" && typeof f.sourceField === "string") && plantedFill.missing.length === 0, plantedFill)
+    const noValue = fillFn(planted, "subscription_agreement", {})
+    check("R3B a declared field with no value is listed missing, by group (the acceptance date the person's own; the notice email the platform's), and left in place — never guessed",
+      noValue.missing.map((m) => `${m.fieldName}:${m.group}`).join() === "EFFECTIVE_DATE:subscriber,PLATFORM_NOTICE_EMAIL:platform" && noValue.text === planted, noValue.missing)
+    check("R3B a value that is itself a blank or empty fills nothing (no value is invented from it)", fillFn(planted, "subscription_agreement", { EFFECTIVE_DATE: v("EFFECTIVE_DATE", "[[EFFECTIVE_DATE]]"), PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "  ") }).missing.length === 2)
+    // Binding: a platform field with no record binds no one; the same document with the record binds (approval and all else equal).
+    const pd = { key: "subscription_agreement", versionLabel: "v-r3b", text: "Notices go to [[PLATFORM_NOTICE_EMAIL]].", approvalContractType: "subscription_agreement", openPromises: [] as any[] }
+    const pdSha = contentHash(pd.text), pdRow = [{ contract_type: "subscription_agreement", version_label: "v-r3b", content_sha256: pdSha, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: "2027-01-01T00:00:00.000Z", updated_at: "2027-01-01T00:00:00.000Z" }]
+    const noRecord = agreement.legalDocumentBinding({ ...pd, sha256: pdSha }, pdRow)
+    check("R3B an approved, active version whose platform field the operator's record does not hold binds no one, and says which field", noRecord.binding === false && /PLATFORM_NOTICE_EMAIL/.test(noRecord.reason), noRecord)
+    check("R3B CONTROL the same version with the record holding the field binds (so the record is the one thing that held it)",
+      agreement.legalDocumentBinding({ ...pd, sha256: pdSha }, pdRow, { PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "notices@platform.example", "platform_settings") }).binding === true)
+    // Signing: the agreement is signed FILLED, or refused naming the field; the stored copy verifies against the filled fingerprint.
+    const tplText = "Subscription terms. Effective date: [[EFFECTIVE_DATE]]. Notices: [[PLATFORM_NOTICE_EMAIL]]."
+    const tpl = { id: "t1", version: 3, version_label: "v-r3b", content_sha256: contentHash(tplText), approval_status: "approved", body_text: tplText, body_storage_path: null, is_active: true, contract_type: "subscription_agreement" }
+    const base = { template: tpl, signedName: "Pat Signer", signedTitle: "Broker of Record", signer: { id: "u1", email: "pat@example.test", userType: "broker_owner" }, authority: { authorized: true, basis: ["fixture"], refusal: null, multiLocation: false }, legalEntity: { name: "Alpha Realty LLC" }, ip: null, userAgent: null, now: new Date("2027-01-02T15:00:00.000Z") }
+    const sub = subVals({ acceptedAt: base.now, brokerage: { name: "Alpha Realty LLC", email: "privacy@alpha.example" } })
+    const refused = agreement.buildAcceptanceRow({ ...base, fieldValues: sub })
+    check("R3B a signature whose platform field no record holds is refused, naming the field and that nothing was signed", refused.ok === false && /notice email/.test(refused.error) && /Nothing was signed/.test(refused.error), refused)
+    const signed = agreement.buildAcceptanceRow({ ...base, fieldValues: { ...sub, PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "notices@platform.example", "platform_settings") } })
+    const row = signed.ok ? signed.row as any : null
+    check("R3B CONTROL with every declared field on record the signature is built: the stored text is the FILLED text (no blank in it), its fingerprint and each value with its source are recorded, and the version's own fingerprint is kept",
+      !!row && row.accepted_body_text === "Subscription terms. Effective date: January 2, 2027. Notices: notices@platform.example." && row.signature?.filled?.text_sha256 === contentHash(row.accepted_body_text)
+      && row.content_sha256 === tpl.content_sha256 && row.signature.filled.fields.map((f: any) => `${f.fieldName}<-${f.sourceField}`).join() === "EFFECTIVE_DATE<-the moment of acceptance (UTC date),PLATFORM_NOTICE_EMAIL<-platform_settings", row)
+    check("R3B a template that still holds a business term is never signed, filled or not", agreement.buildAcceptanceRow({ ...base, template: { ...tpl, body_text: `${tplText} [[REFUND_POLICY]]`, content_sha256: contentHash(`${tplText} [[REFUND_POLICY]]`) }, fieldValues: { ...sub, PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "n@p.example") } }).ok === false)
+    // The snapshot: the copy verifies against what was signed; a later record change makes a different fill, never a rewrite.
+    const memCopy = (sig: any) => ({ from: (t: string) => { const q: any = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: t === "tenant_contract_signatures" ? sig : { name: t === "brokerages" ? "Alpha Realty LLC" : "Subscription Agreement" }, error: null }) }; return q } })
+    const stored = row ? { id: "s1", brokerage_id: "b1", template_id: "t1", signed_name: "Pat Signer", signed_at: base.now.toISOString(), template_version: 3, version_label: "v-r3b", content_sha256: row.content_sha256, accepted_body_text: row.accepted_body_text, accepted_document_path: null, signatory: row.signatory, accepted_ip: null, signature: row.signature } : null
+    const okCopy = stored ? await agreement.readAcceptedCopy(memCopy(stored), { signatureId: "s1", brokerage_id: "b1" }) : { ok: false }
+    const badCopy = stored ? await agreement.readAcceptedCopy(memCopy({ ...stored, accepted_body_text: stored.accepted_body_text.replace("Alpha", "Beta").replace("January 2", "January 3") }), { signatureId: "s1", brokerage_id: "b1" }) : { ok: true }
+    check("R3B the signed copy is handed back verified against the filled fingerprint, its header naming each filled value and its source; an altered stored text is refused",
+      okCopy.ok === true && /Filled text sha256: /.test((okCopy as any).copy.body) && /Filled effective date: January 2, 2027 \(from the moment of acceptance/.test((okCopy as any).copy.body) && badCopy.ok === false, { okCopy, badCopy })
+    const later = subVals({ acceptedAt: new Date("2027-03-01T00:00:00Z"), brokerage: { name: "Alpha Realty Group LLC" } })
+    check("R3B a later account change fills a NEW text (another fingerprint) and leaves the signed row as it was",
+      !!row && fillFn(tplText, "subscription_agreement", { ...later, PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "notices@platform.example") }).sha256 !== row.signature.filled.text_sha256 && stored?.accepted_body_text === row.accepted_body_text)
+    check("R3B a changed legal name is a change (spacing and case are not); no name on either side claims none",
+      JSON.stringify(renamed({ legal_entity: { name: "Alpha Realty LLC" } }, "Alpha Realty Group LLC")) === JSON.stringify({ signedAs: "Alpha Realty LLC", now: "Alpha Realty Group LLC" })
+      && renamed({ legal_entity: { name: "Alpha  Realty llc" } }, "alpha realty LLC") === null && renamed(null, "Alpha") === null && renamed({ legal_entity: { name: "Alpha" } }, null) === null)
+    // The doors, read as stripped source: the tenant is the SESSION's, the fill is the one filler, the banner asks again.
+    const door = stripComments(raw("app/actions/admin/subscription-agreement.ts")), tos = stripComments(raw("app/actions/public/tos-acceptance.ts"))
+    const doorWired = (d: string) => (d.match(/agreementFieldValues\(supabase, caller as \{ brokerage_id: string \}, /g) ?? []).length === 2 && /\.from\("brokerages"\)\.select\("name, address, address_line2, city, state, zip, email"\)\.eq\("id", caller\.brokerage_id\)/.test(d)
+      && /fillLegalRunTimeFields\(tpl\.body_text, "subscription_agreement", values\.values\)/.test(d) && /fieldValues: values\.values/.test(d) && !/input\.brokerageId|input\.brokerage_id/.test(d)
+    check("R3B the Billing door fills the agreement on screen and at signing from the SESSION tenant's own brokerage row (twice, each read fresh) and the platform record, through the one filler",
+      doorWired(door) && /canSign: canSign && !fill\?\.missing\.length/.test(door) && /signedLegalNameChanged\(existing\.signatory, values\.legalName\)/.test(door))
+    check("R3B CONTROL the finder sees a door that takes the tenant from the request", !doorWired(door.replace('.eq("id", caller.brokerage_id).maybeSingle()', '.eq("id", input.brokerageId).maybeSingle()')))
+    const bannerWired = (t: string) => /const renamed = await agreementSignedUnderEarlierName\(svc, user\.email\)/.test(t) && /\|\| !!renamed/.test(t) && /\.\.\.\(renamed \? \[renamed\] : \[\]\)/.test(t)
+    check("R3B a brokerage that signed under another legal name is asked again through the re-acceptance banner's status read (needs acceptance, named, linked to Billing)", bannerWired(tos) && /href: "\/dashboard\/admin\/billing"/.test(tos))
+    check("R3B CONTROL the finder sees a status read that drops the renamed agreement", !bannerWired(tos.replace("|| !!renamed", "")))
+    check("R3B the sign-up acceptance records each document's filled fingerprint and values in its evidence, and refuses a binding document a record cannot fill",
+      /filled_text_sha256: fills\.get\(d\.key\)\?\.sha256/.test(tos) && /if \(unfillable\.length\) return \{ ok: false/.test(tos))
+    const modelFree = [door, stripComments(raw("lib/storage/platform-contract-document.ts"))].every((t) => !/@\/lib\/(ai|llm|openai|anthropic)|generateText|streamText|chat\.completions/.test(t))
+    check("R3B no model writes a value: the doors that read the values import no model client (a deterministic lookup only)", modelFree)
+    check("R3B the documents that declare record-filled fields are the published set's own keys (a declared key no document has would fill nothing)", Object.keys(runTime).every((k) => texts.some((d) => d.key === k)), Object.keys(runTime))
+  } else check("R3B fillLegalRunTimeFields, subscriberLegalFieldValues and signedLegalNameChanged load", false)
 
   // ── O3 earlier versions: exactly the recorded ones, verified, never the current one; the page's production rule ───────────
   const prevFn = agreement.previousLegalVersions as ((h: any[], p: any[], c: any[], a?: any[]) => any[]) | undefined

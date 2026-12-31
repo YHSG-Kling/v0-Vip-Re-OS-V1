@@ -51,7 +51,9 @@ async function legalDocuments(): Promise<{ legal: LegalModule; state: LegalState
   }
 }
 
-/** A blank the owner still has to fill, in words: [[EFFECTIVE_DATE]] → "[to be decided: effective date]". */
+/** A blank the owner still has to fill, in words: [[EFFECTIVE_DATE]] → "[to be decided: effective date]". Legal r3b: the platform
+ *  operator's fields are filled first from its record (lib/legal/subscription-agreement.ts fillLegalRunTimeFields — the one filler);
+ *  what is left is a field filled from the reader's own account when they accept, or a business term not yet decided. */
 function readableBlanks(text: string): string {
   return text.replace(/\[\[([A-Z0-9_]+)\]\]/g, (_m, v: string) => `[to be decided: ${v.toLowerCase().replace(/_/g, " ")}]`)
 }
@@ -102,7 +104,7 @@ export default async function LegalNoticePage({ searchParams }: { searchParams?:
                   <p className="text-slate-600">{company} is the company that provides the software. The product is offered under the name {name}.</p>
                 </div>
                 <article className="space-y-3 leading-relaxed [&_h3]:text-lg [&_h3]:font-semibold [&_h3]:mt-6 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:mt-1 [&_blockquote]:border-l-4 [&_blockquote]:pl-3 [&_blockquote]:text-slate-600">
-                  <ReactMarkdown>{readableBlanks(selected.text)}</ReactMarkdown>
+                  <ReactMarkdown>{readableBlanks(legal ? legal.fillLegalRunTimeFields(selected.text, selected.key, state?.ok ? state.platformValues ?? {} : {}).text : selected.text)}</ReactMarkdown>
                 </article>
               </>
             ) : earlierSelected ? (
