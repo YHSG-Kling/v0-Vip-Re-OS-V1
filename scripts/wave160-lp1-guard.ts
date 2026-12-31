@@ -387,7 +387,9 @@ async function main() {
   for (const [st, zip, late, early] of CASES) {
     const ev = { verifiedState: st, verifiedZip: zip || null }
     await check(`${st}: refused at 20:30 and 07:30 local; open at 13:00`, () => at(cc, late, ev).allowed === false && at(cc, early, ev).allowed === false && at(cc, "2026-12-30T18:00:00Z", ev).allowed === true)
-    await check(`${st}: CONTROL without its row the 20:30 call would pass the federal floor`, () => at(cc, late, ev, "sms").allowed === true)
+    // RULE MOVED BY THE OWNER (text-hours, 2026-12-31): a marketing text follows the row too; the federal floor is the transaction text's.
+    await check(`${st}: a marketing text at 20:30 is held by the same row`, () => at(cc, late, ev, "sms").allowed === false)
+    await check(`${st}: CONTROL without its row the 20:30 text would pass the federal floor`, () => cc.checkQuietHours("+13055550123", new RealDate(late), ev, "sms", { marketing: false }).allowed === true)
     await control(`${st}'s row is dropped`, REG, "r.active && (", `r.active && r.jurisdiction !== "${st}" && (`, (m) => m.callingLimitsFor([st]).endHour === 20)
   }
   await check("TX: Sunday 10:00 refused and 13:30 open; a weekday 10:00 is open", () => at(cc, "2027-01-03T16:00:00Z", { verifiedState: "TX" }).allowed === false && at(cc, "2027-01-03T19:30:00Z", { verifiedState: "TX" }).allowed === true && at(cc, "2026-12-30T16:00:00Z", { verifiedState: "TX" }).allowed === true)
@@ -514,7 +516,8 @@ async function main() {
   await control("the area code is taken for the state", CC, "const zones = new Set<string>()", 'if (phone.startsWith("+1305")) return judge(["America/New_York"], "conservative", "FL")\n  const zones = new Set<string>()', areaCode)
   const tenantRows = (m: any) => m.checkQuietHours("+13055550123", new RealDate("2026-12-31T01:30:00Z"), { territoryStates: ["FL"] }, "call").allowed === false
   await check("an unverified person of a Florida tenant is refused at 20:30 Eastern", () => tenantRows(cc))
-  await control("the tenant's rows are ignored", CC, "[...(evidence.territoryStates ?? [])]) : null", '["NY"]) : null', tenantRows)
+  // FIXTURE MOVED (wave 160 text-hours): the rows are asked per channel, so the anchor carries the channel argument.
+  await control("the tenant's rows are ignored", CC, "[...(evidence.territoryStates ?? [])], channel)", '["NY"], channel)', tenantRows)
   await control("no state rows are applied", REG, "r.active && (", "false && (", (m) => m.callingLimitsFor(["FL"]).endHour === 20)
   await check("a spoken unsubscribe stops calls and texts, not e-mail", async () => { reset(seed()); await relay(R, { utterance: "unsubscribe" }); return (listed() === "phone,sms" && !rows("contacts")[0].email_opt_out) || listed() })
   await check("the stop has its own row on the action ledger", async () => { reset(seed()); await relay(R, { utterance: "stop calling me" }); return rows("agent_action_ledger").some((r) => r.action === "comms.opt_out.record" && r.brokerage_id === B) || rows("agent_action_ledger") })

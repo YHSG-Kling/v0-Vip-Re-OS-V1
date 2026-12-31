@@ -110,18 +110,21 @@ export async function verifyContactAddressAction(params: {
     const svc = createServiceClient()
     // Same Lob verdict the direct-mail CASS gate buys — stamp its marker and its
     // timestamp so nothing downstream re-buys a verification already paid for.
-    const { CASS_SOURCE } = await import("@/lib/providers/mailing-cass-gate")
+    const { CASS_SOURCE, interpretLobForGate } = await import("@/lib/providers/mailing-cass-gate")
+    const decision = interpretLobForGate(data) // the gate's own rule (vacant is not)
+    if (decision.action === "defer") return { success: false, error: "Lob returned no verdict for this address — nothing was changed", cost }
+    const deliverable = decision.action === "proceed"
     const { error: verifyWriteError } = await svc
       .from("contacts")
       .update({
-        mailing_address_verified:    data.verified,
+        mailing_address_verified:    deliverable,
         mailing_address_source:      CASS_SOURCE,
         mailing_address_verified_at: new Date().toISOString(),
       })
       .eq("id", params.contactId)
     if (verifyWriteError) return { success: false, error: verifyWriteError.message, cost }
     revalidatePath(`/dashboard/contacts/${params.contactId}`)
-    return { success: true, verified: data.verified, deliverability: data.deliverability, cost }
+    return { success: true, verified: deliverable, deliverability: data.deliverability, cost }
   } catch (e: any) { return { success: false, error: e?.message ?? "address verify failed" } }
   }
   // WAVE 155 (155R14): the receipt (a paid verification), against the tenant the gate proved; no tenant → runs exactly as before.
