@@ -1656,6 +1656,14 @@ export async function runLikenessRetentionSweep(svc: Svc, now: Date = new Date()
   for (const g of goneRows) {
     const sched = (g.revocation_reach as { retentionSchedule?: ScheduleStamp } | null)?.retentionSchedule
     if (!g.brokerage_id || sched?.escalated || !likenessDestructionOverdue(g.revoked_at, g.revocation_reach, status, now)) continue
+    // Legal r4 (P3): this task tells a person to DELETE the model at the provider, whose account is the platform's one, so a deletion
+    // there ends every grant of it in every tenant. Like 1b above and step 1, it re-checks first: a live grant of the same voice or
+    // face anywhere (a person who consented again after the withdrawal) holds the task back, and so does a read that failed.
+    const others = await otherLiveGrants(svc, g, now)
+    if (others.error || others.ids.length) {
+      out.errors.push(`release ${g.id}: overdue destruction not escalated — ${others.error ?? `a live grant now names the same model (${others.ids.join(", ")}); deleting it at the provider would end that grant`}`)
+      continue
+    }
     const what = [g.elevenlabs_voice_id ? `voice ${g.elevenlabs_voice_id}` : null, ...(g.likeness_ids ?? []).map((f) => `face ${f}`)].filter(Boolean).join(", ") || `release ${g.id}`
     const t = await platformProviderTask(svc, g.brokerage_id, [g.id],
       `OVERDUE destruction (withdrawn ${g.revoked_at.slice(0, 10)}): ${what} must be deleted at its provider within 30 days of the withdrawal, and no deletion is confirmed yet. Delete it now and close the task.`,

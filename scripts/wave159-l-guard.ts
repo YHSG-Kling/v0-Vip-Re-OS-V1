@@ -1793,6 +1793,16 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
       t1.done === false && t1.led === "failed" && after3 === 3 && calls.length === 3 && pdel()?.outcome === "loop_stopped" && rowF()?.revocation_reach?.retentionSchedule?.escalated === "ledger_loop_stop"
       && (r21.escalated ?? []).length === 0 && (r22.escalated ?? []).length === 0 && (k21.escalated ?? []).join() === "g-nokey" && (k22.escalated ?? []).length === 0
       && noKey.tables.agent_action_ledger.some((l: any) => l.action === "voice.provider_deletion.task"), { t1, calls: calls.length, outcome: pdel()?.outcome, k21: k21.escalated, k22: k22.escalated, r21: r21.escalated })
+    // (5b) legal r4 (P3): the OVERDUE task tells a person to delete the model at the provider (the platform's one account), so it
+    // re-checks, like the sweep, for a live grant of the same model in ANY tenant. A grant made after the withdrawal holds it back.
+    const reLive = w2([g("g-relive", { expires_at: ago(1) })]); await sweep(reLive, NOW, {})
+    reLive.tables.agent_voice_consents.push(g("g-new-live", { id: "g-new-live", brokerage_id: TB2, expires_at: ahead(300) }))
+    const rl21: any = await sweep(reLive, DAYD(21), {})
+    const overdueTasks = (mm2: any) => (mm2.tables.agent_action_ledger ?? []).filter((l: any) => l.action === "voice.provider_deletion.task" && /^OVERDUE destruction/.test(String(l.detail?.staff ?? "")))
+    check("O5b OVERDUE TASK RE-CHECKS a withdrawn release whose model a LIVE grant in another tenant now names is not handed to a person to delete at the provider, and the run says which grant holds it; CONTROL the same release with no live grant IS escalated on day 21 (case 5, g-nokey)",
+      (rl21.escalated ?? []).length === 0 && (rl21.errors ?? []).some((e: string) => /g-relive: overdue destruction not escalated/.test(e) && /g-new-live/.test(e)) && overdueTasks(reLive).length === 0
+      && !reLive.tables.agent_voice_consents.find((r: any) => r.id === "g-relive")?.revocation_reach?.retentionSchedule?.escalated
+      && (k21.escalated ?? []).join() === "g-nokey" && overdueTasks(noKey).length === 1, { escalated: rl21.escalated, errors: rl21.errors, tasks: overdueTasks(reLive).length, control: overdueTasks(noKey).length })
     // (6) a duplicate cron run deletes nothing twice (the ledger's idempotency) — two at once, then a third later.
     calls.length = 0
     mm = w2([g("g-dup", { expires_at: ago(1) })])
