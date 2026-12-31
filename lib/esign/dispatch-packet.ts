@@ -53,6 +53,8 @@ export interface DispatchPacketInput {
   transactionType: "purchase" | "listing"
   propertyAddress: string
   contactId?: string | null
+  /** The deal's recorded state, for the spouse rule when no listing row carries one. */
+  propertyState?: string | null
   listingId?: string | null
   /** Re-use a provider envelope/loop already stamped on the record (re-send). */
   existingEnvelopeId?: string | null
@@ -185,7 +187,7 @@ export async function marriedSellerHold(svc: SupabaseClient, input: DispatchPack
   const read = await sellerListing(svc, input)
   if (!read.ok) return "Whether the seller's spouse has to sign could not be checked, so nothing was sent. Please try again."
   const { spousalJoinderHold } = await import("@/lib/compliance/signature-completeness")
-  return spousalJoinderHold({ state: read.listing?.state ?? null, sellers: [...new Set(sellers.map((s) => s.name.trim()).filter(Boolean))], signers: input.signers, attestation: read.listing?.metadata?.spouse_joinder ?? null })
+  return spousalJoinderHold({ state: read.listing?.state || input.propertyState || null, sellers: [...new Set(sellers.map((s) => s.name.trim()).filter(Boolean))], signers: input.signers, attestation: read.listing?.metadata?.spouse_joinder ?? null })
 }
 
 type SellerListing = { state?: string | null; metadata?: { spouse_joinder?: SpouseJoinderStatement } | null }
@@ -193,6 +195,71 @@ async function sellerListing(svc: SupabaseClient, input: DispatchPacketInput): P
   if (!input.listingId) return { ok: true, listing: null }
   const { data, error } = await svc.from("listings").select("state, metadata").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle()
   return error ? { ok: false } : { ok: true, listing: data as SellerListing | null }
+}
+
+/**
+ * THE SPOUSE'S OWN REQUEST (wave 160, pilot A), on the addenda's table so the one completion loop resolves its envelope. A
+ * completed DocuSign envelope takes no new recipient, so the spouse's send is a new envelope with a request of its own. Claimed
+ * before the provider call; a second live request for the offer is refused.
+ */
+export async function openSpouseSignatureRequest(svc: SupabaseClient, input: { brokerageId: string; offerId: string; contactId: string | null; spouse: { name: string; email: string }; documentId: string; requestedBy: string }): Promise<{ ok: true; requestId: string } | { ok: false; reason: string }> {
+  const { data: live, error: readError } = await svc.from("signature_requests").select("id, evidence").eq("brokerage_id", input.brokerageId).in("request_status", [...(await import("@/lib/esign/addendum-signature-rules")).LIVE_SIGNATURE_REQUEST_STATUSES])
+    .filter("evidence->>root_offer_id", "eq", input.offerId)
+  if (readError) return { ok: false, reason: `The spouse's earlier requests could not be read (${readError.message}), so nothing was sent.` }
+  if (((live ?? []) as Array<Record<string, any>>).some((r) => r.evidence?.kind === "spouse_joinder")) return { ok: false, reason: "The spouse already has this out to sign." }
+  const recipient = { order: 1, side: "seller", role: "spouse", name: input.spouse.name, email: input.spouse.email, kind: "party_signature" }
+  const { data, error } = await svc.from("signature_requests").insert({
+    brokerage_id: input.brokerageId, contact_id: input.contactId, request_status: "pending",
+    all_parties: { recipients: [recipient], required: [{ side: "seller", role: "spouse", route: "envelope", email: input.spouse.email }], routed: [] },
+    evidence: { kind: "spouse_joinder", root_offer_id: input.offerId, source_document_id: input.documentId, requested_by: input.requestedBy, agent_user_id: input.requestedBy },
+  }).select("id")
+  const id = ((data ?? []) as Array<{ id: string }>)[0]?.id
+  return error || !id ? { ok: false, reason: `The spouse's request could not be recorded (${error?.message ?? "no row"}), so nothing was sent.` } : { ok: true, requestId: id }
+}
+
+/** What the provider answered: out (with the envelope the completion loop will match), staged, or refused. Counted. */
+export async function settleSpouseSignatureRequest(svc: SupabaseClient, input: { brokerageId: string; requestId: string; dispatch: { ok: boolean; status?: string | null; envelopeId?: string | null; providerName?: string | null; error?: string | null } }): Promise<{ ok: boolean; reason?: string }> {
+  const { data: row, error: readError } = await svc.from("signature_requests").select("evidence").eq("id", input.requestId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (readError || !row) return { ok: false, reason: readError?.message ?? "request not found" }
+  const d = input.dispatch
+  const evidence = { ...((row as { evidence?: Record<string, unknown> }).evidence ?? {}), provider: d.providerName ?? null, ...(d.ok ? {} : { failure: d.error ?? "the e-sign provider did not accept it" }) }
+  const patch = d.ok ? { request_status: d.status === "sent" ? "sent" : "pending", provider_envelope_id: d.envelopeId ?? null, sent_at: d.status === "sent" ? new Date().toISOString() : null, evidence } : { request_status: "failed", evidence }
+  const { data, error } = await svc.from("signature_requests").update(patch).eq("id", input.requestId).eq("brokerage_id", input.brokerageId).select("id")
+  return error || !(data ?? []).length ? { ok: false, reason: error?.message ?? "no row matched" } : { ok: true }
+}
+
+/** The spouse's own page: who sells what under which contract, the state's recital and term, and signature, name and date lines.
+ *  The provider anchors are printed in white on their lines, so no token shows.
+ *  @proofSeam withSpouseSigner is its caller; scripts/wave160-pilot-a-guard.ts 12e renders and reads each state's page. */
+export async function spouseJoinderPage(svc: SupabaseClient, input: DispatchPacketInput, spouse: { name: string }): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: string }> {
+  const refused = (what: string) => ({ ok: false as const, error: `${what} could not be read, so the spouse's page was not written and nothing was sent.` })
+  const [firm, listing, offer] = await Promise.all([
+    svc.from("brokerages").select("name").eq("id", input.brokerageId).maybeSingle(),
+    input.listingId ? svc.from("listings").select("state, seller_contact_id").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    input.recordId ? svc.from("offers").select("created_at").eq("id", input.recordId).eq("brokerage_id", input.brokerageId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+  ])
+  if (listing.error || offer.error) return refused("The property and contract")
+  const home = listing.data as { state?: string | null; seller_contact_id?: string | null } | null
+  let sellers = input.signers.filter((x) => x.role === "seller" || x.role === "co_seller").map((x) => x.name.trim()).filter(Boolean)
+  if (!sellers.length && home?.seller_contact_id) {
+    const { data: c, error } = await svc.from("contacts").select("first_name, last_name").eq("id", home.seller_contact_id).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (error) return refused("The seller's name")
+    sellers = [`${(c as any)?.first_name ?? ""} ${(c as any)?.last_name ?? ""}`.trim()].filter(Boolean)
+  }
+  if (!sellers.length) return refused("The seller's name")
+  const made = (offer.data as { created_at?: string | null } | null)?.created_at
+  const { spouseJoinderTerm } = await import("@/lib/compliance/signature-completeness")
+  const term = spouseJoinderTerm(home?.state ?? null)
+  const seller = sellers.join(" and ")
+  const { renderClientPdf } = await import("@/lib/documents/client-pdf")
+  const bytes = await renderClientPdf({
+    title: term.title, subtitle: input.propertyAddress, brand: { brokerageName: String((firm.data as { name?: string } | null)?.name ?? "Real estate brokerage") },
+    sections: [
+      { heading: "The sale", paragraphs: [`Seller: ${seller}`, `Spouse: ${spouse.name}`, `Property: ${input.propertyAddress}`, `Contract: purchase offer${made ? ` dated ${new Date(made).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}` : ""}${input.recordId ? `, reference ${input.recordId.slice(-12).toUpperCase()}` : ""}`] },
+      { heading: "Statement of the spouse", paragraphs: [term.recital(spouse.name, seller)], signatureLines: [{ label: "Signature of spouse", anchor: "/spouse_signature/" }, { label: "Printed name", value: spouse.name }, { label: "Date", anchor: "/spouse_date/" }] },
+    ],
+  })
+  return { ok: true, bytes }
 }
 
 /**
@@ -207,15 +274,14 @@ export async function withSpouseSigner(svc: SupabaseClient, input: DispatchPacke
     if (!read.ok) return { ok: true, input } // the hold that follows refuses on the same unread listing
     const fact = read.listing?.metadata?.spouse_joinder
     const { SPOUSAL_JOINDER_STATES } = await import("@/lib/compliance/signature-completeness")
-    const state = String(read.listing?.state ?? "").trim().toUpperCase()
+    const state = (await import("@/lib/offers/regional-closing-costs")).normalizeStateCode(read.listing?.state || input.propertyState)
     if (fact?.fact === "married" && fact.spouse_name && fact.spouse_email && (!state || SPOUSAL_JOINDER_STATES[state])) signers = [...signers, { name: fact.spouse_name, email: fact.spouse_email, role: "spouse" }]
   }
   const spouse = signers.find((s) => s.role === "spouse")
   if (!spouse || input.documents.length === 0) return { ok: true, input: { ...input, signers } }
-  // the one client PDF renderer (lib/documents/client-pdf.ts); the anchors are its text, so a provider can place the fields
-  const { data: firm } = await svc.from("brokerages").select("name").eq("id", input.brokerageId).maybeSingle()
-  const { renderClientPdf } = await import("@/lib/documents/client-pdf")
-  const bytes = await renderClientPdf({ title: "Spouse joinder", subtitle: input.propertyAddress, brand: { brokerageName: String((firm as { name?: string } | null)?.name ?? "Real estate brokerage") }, sections: [{ paragraphs: [`${spouse.name} joins in this agreement for ${input.propertyAddress}.`, "Signature: /spouse_signature/", "Date: /spouse_date/"] }] })
+  const paper = await spouseJoinderPage(svc, input, spouse)
+  if (!paper.ok) return { ok: false, error: paper.error }
+  const bytes = paper.bytes
   const path = `${input.brokerageId}/spouse-joinder/${crypto.randomUUID()}.pdf`
   const { error } = await svc.storage.from(FORMS_BUCKET).upload(path, bytes, { contentType: "application/pdf" })
   if (error) return { ok: false, error: `The spouse's signature page could not be saved (${error.message}), so nothing was sent.` }
