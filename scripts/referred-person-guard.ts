@@ -852,10 +852,15 @@ async function main() {
     && !/(contactQuery|leadQuery)\.maybeSingle\(\)/.test(routeCode))
   check("IR-X2e REGRESSION CONTROL — the finder sees the old case-sensitive or-string and the old count verdict in a specimen",
     /email\.eq\.\$\{/.test("contactQuery.or(`email.eq.${emailNorm},phone_digits.in.(${phoneForms.join(\",\")})`)") && /inboundSenderMatch\(/.test('const m = inboundSenderMatch("contact", contacts, contactErr)'))
+  const heldReturns = (block: string) => /return unlinked\(\{ linked: false, identity: identityHeld\.verdict \}\)/.test(block)
   const heldIdx = routeCode.indexOf("if (identityHeld) {"), step5Idx = routeCode.indexOf("if (!entityType || !entityId) {")
   check("IR-X2f a held identity returns BEFORE Step 5 (no texting contact, no unknown-sender lead minted) and files the Data Steward review",
     heldIdx > -1 && step5Idx > heldIdx && /recordIdentityReview\(/.test(routeCode.slice(heldIdx, step5Idx))
-    && /return NextResponse\.json\(\{ linked: false, identity: identityHeld\.verdict \}\)/.test(routeCode.slice(heldIdx, step5Idx)))
+    // WORDING MOVED (wave 160 LP1): the held return goes through `unlinked`, which records a STOP first and then answers with that body.
+    && heldReturns(routeCode.slice(heldIdx, step5Idx))
+    && /const unlinked = async \(body[\s\S]{0,400}?numberKeyedStop\([\s\S]{0,400}?return NextResponse\.json\(body\)\s*\}/.test(routeCode))
+  check("IR-X2f CONTROL — the same held block with its return dropped is seen as falling through",
+    !heldReturns(routeCode.slice(heldIdx, step5Idx).replace("return unlinked(", "void unlinked(")))
   const voiceCode = stripComments(readFileSync("app/api/voice/twilio/inbound/route.ts", "utf8"))
   check("IR-X2g the inbound CALL resolves the caller through the same verdict — no unread `.maybeSingle()` contact read, no first-open-lead `.limit(1)`, no `.or()` carrying the caller's number",
     /resolveSenderIdentity\(/.test(voiceCode) && !/\.eq\("phone_digits", digits\)\.maybeSingle\(\)/.test(voiceCode) && !/\.limit\(1\)\.maybeSingle\(\)/.test(voiceCode) && !/\.or\(`phone_digits\.eq\./.test(voiceCode))
