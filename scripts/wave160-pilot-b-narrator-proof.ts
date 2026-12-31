@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url"
 import { buildCaptionPlan } from "../lib/video/caption-plan"
 
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..")
-const IDS = (process.env.W160_PB_IDS ?? "MarketUpdateReel,TestimonialReel,NeighborhoodSpotlightReel,ExplainerAnimReel,AgentExplainerReel").split(",")
+const IDS = (process.env.W160_PB_IDS ?? "MarketUpdateReel,TestimonialReel,NeighborhoodSpotlightReel,ExplainerAnimReel,AgentExplainerReel,EquityReportReel,ComingSoonReel,PartnersMeetingReel").split(",")
 const SCRIPT = "Homes in Sampleton took twenty four days to sell last month, and there are one hundred thirty six listed right now."
 
 async function main() {

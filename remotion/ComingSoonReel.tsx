@@ -27,6 +27,7 @@
  * CALLER (not this composition) verifies the listing's Clear
  * Cooperation status before queuing the render.
  */
+import { narratorBoxSize, narratorReserve } from "../lib/video/body-visual-model"
 import { AvatarPIP } from "./components/AvatarPIP"
 import { EndCard } from "./components/EndCard"
 import React from "react"
@@ -212,6 +213,7 @@ export const ComingSoonReel: React.FC<ComingSoonReelProps> = ({
         <AbsoluteFill style={{
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           padding: 64, textAlign: "center",
+          ...(height / width >= 1.7 && (avatarVideoUrl || agentPhotoUrl) ? { paddingBottom: narratorReserve(width, height, narratorBoxSize(200, avatarVideoTransparent === true && !!avatarVideoUrl)) } : {}),
         }}>
           {heroImageUrl && (
             <div style={{

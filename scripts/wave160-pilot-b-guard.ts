@@ -567,8 +567,8 @@ async function y() {
   if (!existsSync(browser)) { process.stdout.write("  NOT MEASURED: no browser on this host (set REMOTION_BROWSER)\n"); return }
   const run = spawnSync(join(ROOT, "node_modules/.bin/tsx"), [join(ROOT, "scripts/wave160-pilot-b-narrator-proof.ts")], { env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096", REMOTION_BROWSER: browser }, encoding: "utf8", maxBuffer: 1e8 })
   const rows = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("PIP ")).map((l) => JSON.parse(l.slice(4)) as { id: string; placement: string; keyed: boolean; width: number; narrator: Box | null; boxes: Array<Box & { text: string }>; behind: number[] | null })
-  check("18 renders measured (5 reels, 3 shapes, and the ringed circle on one)", rows.length === 18, (run.stderr ?? "").slice(-300))
-  const hits = rows.flatMap((r) => !r.narrator ? [`${r.id} ${r.placement}: no circle`] : r.boxes.filter((b) => b.text !== "LOGO" && b.text !== "J" && overlaps(r.narrator!, { ...b, left: b.left / r.width, right: b.right / r.width })).map((b) => `${r.id} ${r.placement}: ${b.text.slice(0, 30)}`))
+  check("27 renders measured (8 reels, 3 shapes, and the ringed circle on one)", rows.length === 27, (run.stderr ?? "").slice(-300))
+  const hits = rows.flatMap((r) => !r.narrator ? [`${r.id} ${r.placement}: no circle`] : r.boxes.filter((b) => b.text !== "LOGO" && b.text !== "J" && !(r.id === "PartnersMeetingReel" && b.text.startsWith("Jordan")) && /* the circle's own name tag */ overlaps(r.narrator!, { ...b, left: b.left / r.width, right: b.right / r.width })).map((b) => `${r.id} ${r.placement}: ${b.text.slice(0, 30)}`))
   check("no caption, chip, figure or disclosure line runs under the circle", rows.length > 0 && hits.length === 0, hits.slice(0, 6))
   const black = rows.filter((r) => r.keyed && (!r.behind || r.behind.every((v) => v < 3))).map((r) => `${r.id} ${r.placement}`)
   check("behind a keyed presenter is the composition, not black (VP9 alpha under gl swangle)", rows.length > 0 && black.length === 0, black)

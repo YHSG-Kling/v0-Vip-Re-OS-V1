@@ -36,6 +36,7 @@
  * animation. The pure formatters + the equity-mode decision are exported so the
  * simulator can assert the prop contract without a render context.
  */
+import { narratorBoxSize, narratorKeepout, narratorReserve } from "../lib/video/body-visual-model"
 import { EndCard } from "./components/EndCard"
 import React from "react"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
@@ -166,7 +167,9 @@ const StatCard: React.FC<{
   deltaColor?: string
   accentColor: string
   note?:    string
-}> = ({ value, label, delta, deltaColor, accentColor, note }) => {
+  /** Where the panel sits so no line runs under the narrator circle. */
+  clear:    React.CSSProperties
+}> = ({ value, label, delta, deltaColor, accentColor, note, clear }) => {
   const frame = useCurrentFrame()
   return (
     <div style={{
@@ -177,7 +180,7 @@ const StatCard: React.FC<{
       // `position: "relative"` puts the panel in the positioned layer, painted after the backdrop.
       position: "relative",
       height: "100%", display: "flex", flexDirection: "column",
-      justifyContent: "center", alignItems: "flex-start", padding: "0 88px",
+      justifyContent: "center", alignItems: "flex-start", padding: "0 88px", ...clear,
     }}>
       <div style={{
         display: "inline-block", padding: "6px 16px", borderRadius: 4,
@@ -304,6 +307,11 @@ export const EquityReportReel: React.FC<EquityReportReelProps> = ({
   // REAL narration. Starting the first window's own trim at 0 means no real
   // narration is discarded, and avatarPipWindowFade's `localActualSeconds`
   // math measures against the correct remaining length.
+  // Tall frame: the panel centres between the scene chip (top fifth) and the circle; otherwise it stops short of it.
+  const pipBox = narratorBoxSize(200, avatarVideoTransparent === true && !!avatarVideoUrl)
+  const clear: React.CSSProperties = height / width >= 1.7
+    ? { top: "20%", height: `calc(80% - ${narratorReserve(width, height, pipBox)}px)` }
+    : { paddingRight: narratorKeepout(width, height, pipBox).right }
   const pipFor = (p: { from: number; durationInFrames: number }) => ({
     avatarVideoUrl: avatarVideoUrl ?? null,
     agentPhotoUrl:  agentPhotoUrl ?? null,
@@ -368,7 +376,7 @@ export const EquityReportReel: React.FC<EquityReportReelProps> = ({
           <div style={{
             position: "relative",
             height: "100%", display: "flex", flexDirection: "column",
-            justifyContent: "center", alignItems: "flex-start", padding: "0 88px",
+            justifyContent: "center", alignItems: "flex-start", padding: "0 88px", ...clear,
           }}>
             <div style={{
               display: "inline-block", padding: "6px 16px", borderRadius: 4,
@@ -398,6 +406,7 @@ export const EquityReportReel: React.FC<EquityReportReelProps> = ({
           <SceneChip label={chip} accentColor={brandColors.accentColor} top={safe.top} left={safe.left} />
           <AvatarPIP {...pipFor(panels[1])} />
           <StatCard
+              clear={clear}
             label={gained ? "ESTIMATED VALUE GROWTH" : "ESTIMATED VALUE CHANGE"}
             value={fmtUsd(appreciation)}
             delta={`${fmtPct(appreciationPct)} vs the ${fmtUsd(purchasePrice)} you paid`}
@@ -419,6 +428,7 @@ export const EquityReportReel: React.FC<EquityReportReelProps> = ({
           <AvatarPIP {...pipFor(panels[2])} />
           {mode === "value_minus_balance" && estimatedEquity != null ? (
             <StatCard
+              clear={clear}
               label="ESTIMATED EQUITY"
               value={fmtUsd(estimatedEquity)}
               delta="Est. value − est. remaining loan balance"
@@ -428,6 +438,7 @@ export const EquityReportReel: React.FC<EquityReportReelProps> = ({
             />
           ) : (
             <StatCard
+              clear={clear}
               label="APPRECIATION ONLY"
               value={fmtUsd(appreciation)}
               accentColor={brandColors.accentColor}
