@@ -254,6 +254,8 @@ export function masterTrimGainDb(measured: { integratedLufs: number; truePeakDbt
   const m = MASTER_LOUDNESS
   if (!Number.isFinite(measured.integratedLufs) || measured.integratedLufs < -60) return 0 // silence / no programme
   let gain = m.integratedLufs - measured.integratedLufs
+  // On target but over the ceiling is not left alone: the file is turned down until its peak is under it.
+  if (measured.truePeakDbtp > m.truePeakDbtp) return Number(Math.min(gain, m.truePeakDbtp - TRIM_TP_MARGIN_DB - measured.truePeakDbtp).toFixed(1))
   if (Math.abs(gain) <= MASTER_TRIM_TOLERANCE_LU) return 0
   const peakRoom = m.truePeakDbtp - TRIM_TP_MARGIN_DB - measured.truePeakDbtp
   if (gain > peakRoom) gain = Math.max(0, peakRoom)

@@ -543,12 +543,18 @@ async function x() {
   check("the organic video keeps the 4 s end card", compositionBookends("JustListedReel").outroFrames === 120 && adTrimFrames("JustListedReel", {}) === 0)
   const long = plan("ProductPromoReel")
   check("a composition without the ad variant is still refused", !long.ok && long.jobs.length === 0 && long.refused.some((r: string) => /end card runs 4s/.test(r)), long.refused)
+  const { masterTrimGainDb, masterTrimFilter } = await import("../lib/remotion/music-filter-graph")
+  const over = { integratedLufs: -14.2, truePeakDbtp: -0.8 }, trim = masterTrimFilter(over, masterTrimGainDb(over))
+  check("a master on target whose true peak is over -1 dBTP is turned down under it", trim.gainDb <= -0.3 && over.truePeakDbtp + trim.gainDb <= -1, trim)
+  check("the listing route's finish is told the video speaks, so the bed ducks", /input_props: \{ \.\.\.inputProps, music_mood: "upbeat" \},/.test(code("app/api/internal/remotion/render-just-listed/route.ts")))
   const card = code("remotion/components/EndCard.tsx")
   check("the ad card drops the agent row, the action and the code", /!mlsClean && !ad && \(/.test(card))
 }
 
 const SECTIONS: Record<string, () => Promise<void>> = { x, d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["x", "app/api/internal/remotion/render-just-listed/route.ts", 'input_props: { ...inputProps, music_mood: "upbeat" },', 'input_props: { music_mood: "upbeat" },'],
+  ["x", "lib/remotion/music-filter-graph.ts", "if (measured.truePeakDbtp > m.truePeakDbtp) return", "if (false) return"],
   ["x", "lib/video/media-variant-contract.ts", "compositionBookends(master.compositionId, { adCut: true })", "compositionBookends(master.compositionId)"],
   ["x", "remotion/MarketUpdateReel.tsx", "<EndCard\n", "<QrOutroBadge\n"],
   ["t", "lib/voice/spoken-values.ts", ".replace(/\\bDM me\\b/g, \"message me\")", ""],

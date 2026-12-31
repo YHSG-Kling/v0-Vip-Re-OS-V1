@@ -1044,7 +1044,9 @@ async function renderRemotionReel(args: {
         brokerage_id: args.brokerageId, composition_id: compositionId,
         agent_user_id: args.agentUserId, entity_type: "listing_promo", entity_id: args.promoId,
         scope_type: "brokerage", scope_id: args.brokerageId,
-        input_props: { music_mood: "upbeat" },
+        // The finish asks these props whether the video speaks (stagesSpeech): without the staged voice the bed was
+        // never ducked under it. No snake `voiceover_url` is among them, so nothing is muxed twice.
+        input_props: { ...inputProps, music_mood: "upbeat" },
       } as Parameters<typeof buildRenderIntent>[0], "brokerage")
       intent.applyBookends = false // hybrid D-ID bookends stitch later — never double
       if (args.musicAfterStitch) intent.applyMusic = false // the bed goes on AFTER the stitch — never under the middle alone
