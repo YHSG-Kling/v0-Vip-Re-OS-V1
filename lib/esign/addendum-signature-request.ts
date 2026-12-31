@@ -1500,10 +1500,15 @@ export async function applyAddendumProviderEvent(svc: Svc, input: { brokerageId:
   const patch: Record<string, unknown> = { provider_event: input.event ?? input.status ?? null, provider_event_at: at }
   if (outcome.to === "cancelled") patch.void_reason = "voided at the e-sign provider"
   if (outcome.to === "failed") patch.failure = "the provider could not deliver it to a signer — check the signer's email address"
+  // who had not signed when it stopped, by name (the spouse among them): the agent's next step is with these people
+  const signedAlready = new Set(((row.evidence?.party_state?.signed ?? []) as Array<{ email?: string | null }>).map((x) => lower(x.email)))
+  const unsigned = (((row as Record<string, any>).all_parties?.recipients ?? []) as Array<{ name: string; email: string; role: string; kind?: string }>)
+    .filter((x) => x.kind !== "attorney_review" && !signedAlready.has(lower(x.email))).map((x) => `${x.name} (${x.role.replace(/_/g, " ")})`)
+  if (unsigned.length) patch.unsigned = unsigned
   const r = await advanceRequest(svc, input.brokerageId, row as any, outcome.to, patch)
   if (!r.ok) return { matched: true, changed: false, to: outcome.to, refused: r.reason }
   if (r.changed && (outcome.to === "declined" || outcome.to === "failed" || outcome.to === "expired")) {
-    await dep(deps, "signal")({ brokerageId: input.brokerageId, fromManager: "compliance_officer", toManager: "deal_coordinator", signalType: "addendum_signature_request_stopped", message: `An addendum signature request ${outcome.to === "failed" ? "could not be delivered" : `was ${outcome.to}`} — the contract is unchanged; the agent decides the next step.`, entityType: "signature_request", entityId: row.id, payload: { to: outcome.to, envelopeId: input.envelopeId } }, svc).catch(() => ({ ok: false }))
+    await dep(deps, "signal")({ brokerageId: input.brokerageId, fromManager: "compliance_officer", toManager: "deal_coordinator", signalType: "addendum_signature_request_stopped", message: `An addendum signature request ${outcome.to === "failed" ? "could not be delivered" : `was ${outcome.to}`} — the contract is unchanged${unsigned.length ? `; not signed: ${unsigned.join(", ")}` : ""}; the agent decides the next step.`, entityType: "signature_request", entityId: row.id, payload: { to: outcome.to, envelopeId: input.envelopeId } }, svc).catch(() => ({ ok: false }))
   }
   return { matched: true, changed: r.changed, to: outcome.to }
 }

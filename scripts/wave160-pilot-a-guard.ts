@@ -672,6 +672,66 @@ async function section10() {
   })
 }
 
+async function section11() {
+  const email = { s: "rosalind@example.com", p: "marco@example.com" }
+  const setup = async () => {
+    await chainWorld()
+    const txn = u(960), rid = u(970)
+    const recipients = [{ order: 1, side: "seller", role: "seller", name: "Rosalind Ferry", email: email.s, kind: "party_signature" }, { order: 1, side: "seller", role: "spouse", name: "Marco Ferry", email: email.p, kind: "party_signature" }]
+    F.db.tables.transactions = [{ id: txn, brokerage_id: B, agent_id: F.db.tables.offers[0].agent_id, listing_id: L, property_state: "FL" }]
+    F.db.tables.contract_term_versions = [{ id: u(961), brokerage_id: B, transaction_id: txn, source: "amendment", status: "proposed", terms: {}, evidence: {}, version_no: 2 }]
+    F.db.tables.signature_requests = [{ id: rid, brokerage_id: B, transaction_id: txn, contract_term_version_id: u(961), request_status: "sent", provider_envelope_id: "ENV-SP", contact_id: null, all_parties: { recipients, required: recipients.map((r) => ({ side: r.side, role: r.role, route: "envelope", email: r.email })), routed: [] }, evidence: { provider: "docusign", kind: "amendment" }, created_at: "2027-03-01T00:00:00Z" }]
+    F.db.tables.documents = []
+    const box = { stored: 0, executed: 0, signals: [] as string[], signed: [email.s] }
+    const deps = {
+      provider: async () => ({
+        getSignatureStatus: async () => ({ success: true, total: 2, signed: box.signed.length, pending: 2 - box.signed.length, percentComplete: box.signed.length * 50 }),
+        syncDocuments: async () => ({ success: true, documents: [{ externalDocumentId: "combined", documentName: "Signed.pdf", isSigned: box.signed.length === 2, url: "https://p/x.pdf", signers: box.signed.map((e) => ({ email: e, signedAt: "2027-03-02T00:00:00Z" })) }] }),
+      }),
+      fetchBytes: async () => ({ ok: true, bytes: new Uint8Array([1, 2, 3]) }),
+      storeSignedCopy: async (svc: any) => { box.stored++; const id = u(980); svc.tables.documents.push({ id, brokerage_id: B, signature_completeness: null }); return { ok: true, documentId: id } },
+      recordExecuted: async () => { box.executed++; return { ok: true, id: u(981), versionNo: 2 } },
+      signal: async (i: Row) => { box.signals.push(String(i.message)); return { ok: true } }, event: async () => ({}),
+    }
+    const mod = await load("lib/esign/addendum-signature-request.ts")
+    const sync = (brokerageId: string = B) => quiet<any>(() => mod.syncAddendumSignatureRequest(F.db, { brokerageId, envelopeId: "ENV-SP", source: "webhook" }, deps))
+    const event = (name: string) => quiet<any>(() => mod.applyAddendumProviderEvent(F.db, { brokerageId: B, envelopeId: "ENV-SP", provider: "docusign", event: name, status: name }, deps))
+    return { box, sync, event, row: () => F.db.tables.signature_requests[0] }
+  }
+  await sec("11a the spouse signs last", async () => {
+    const w = await setup()
+    const partial = await w.sync()
+    check("[control] with the spouse unsigned the request is partly signed and nothing is executed or stored", partial.executed === false && w.row().request_status === "partially_signed" && w.box.executed === 0 && w.box.stored === 0, partial)
+    w.box.signed = [email.s, email.p]
+    const done = await w.sync()
+    check("when the spouse signs, the addendum is executed once with one stored copy", done.executed === true && w.row().request_status === "completed" && w.box.executed === 1 && w.box.stored === 1, done)
+    const again = await w.sync()
+    check("a duplicate completion keeps one copy and records nothing twice", again.noop === true && w.box.executed === 1 && w.box.stored === 1, again)
+  })
+  await sec("11b the spouse declines", async () => {
+    const w = await setup()
+    await w.sync()
+    await w.event("envelope-declined")
+    const { describeAddendumRequest } = await load("lib/esign/addendum-signature-rules.ts")
+    const shown = describeAddendumRequest(w.row().request_status, w.row().evidence).detail
+    check("the declined request is held with the spouse named, and nothing is executed", w.row().request_status === "declined" && /Not signed: Marco Ferry \(spouse\)\./.test(shown) && !/Rosalind/.test(shown) && /not signed: Marco Ferry/.test(w.box.signals.join()) && w.box.executed === 0, { shown, signals: w.box.signals })
+    const c = await setup()
+    await c.event("envelope-delivered")
+    check("[control] a delivery notice stops nothing and names nobody", c.row().request_status === "sent" && !c.row().evidence.unsigned, c.row())
+  })
+  await sec("11c another brokerage's envelope", async () => {
+    const w = await setup()
+    w.box.signed = [email.s, email.p]
+    const theirs = await w.sync(u(2))
+    check("another brokerage cannot complete it", theirs.ok === false && /no addendum signature request matches/.test(theirs.reason) && w.row().request_status === "sent" && w.box.stored === 0, theirs)
+    check("[control] its own brokerage does", (await w.sync()).executed === true)
+  })
+  await sec("11d both provider webhooks reach that path", async () => {
+    const routes = ["docusign", "skyslope"].map((n) => code(`app/api/webhooks/${n}/route.ts`))
+    check("DocuSign and SkySlope completions and declines go through the shared gate", routes.every((r) => /evaluateEnvelopeExecution\(/.test(r) && /recordEnvelopeTerminalState\(/.test(r)) && /isAddendumEnvelope\(supabase, input\.brokerageId, envelopeId\)/.test(code("lib/forms/esign-execution-loop.ts")))
+  })
+}
+
 /** The element tree as markup (react-dom/server is refused under the react-server condition these actions need). */
 function markup(node: any): string {
   if (node === null || node === undefined || typeof node === "boolean") return ""
@@ -689,6 +749,7 @@ async function main() {
   await section8()
   await section9()
   await section10()
+  await section11()
 
   await sec("6  the signed deal's board: contingencies, next action by party, money, signature state (SIMULATED database, real render)", async () => {
     await packetWorld()

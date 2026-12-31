@@ -31,7 +31,8 @@ cd "$TREE"
 # process so it only runs once") that its bundles are already built, so it does not start its esbuild watch service — measured
 # at 1.3–1.9 GB RSS beside a next-server that peaks near 10.5 GB compiling one dashboard route, on a 14.3 GB cgroup that
 # OOM-killed next-server twice with it running. No screenshot calls a workflow route; the app's code is unchanged.
-nohup env -i PATH="$PATH" HOME="$HOME" TERM=dumb \
+# setsid: its own process group, so the capture can stop exactly this server (own-dev-server.ts reads the pidfile)
+setsid nohup env -i PATH="$PATH" HOME="$HOME" TERM=dumb \
   HTTPS_PROXY="${HTTPS_PROXY:-}" https_proxy="${HTTPS_PROXY:-}" NO_PROXY="localhost,127.0.0.1,::1" no_proxy="localhost,127.0.0.1,::1" \
   SSL_CERT_FILE="${SSL_CERT_FILE:-}" \
   NODE_OPTIONS="--max-old-space-size=6144 --require $HERE/egress-tripwire.cjs" \
@@ -42,4 +43,5 @@ nohup env -i PATH="$PATH" HOME="$HOME" TERM=dumb \
   SUPABASE_SERVICE_ROLE_KEY="preview-service-stub" \
   NEXT_PUBLIC_APP_URL="http://127.0.0.1:${PORT}" \
   ./node_modules/.bin/next dev -p "$PORT" -H 127.0.0.1 >> "$LOGDIR/next-dev.log" 2>&1 &
+echo $! > "$LOGDIR/next-dev.pid"
 echo "next dev starting in $TREE on 127.0.0.1:$PORT (log: $LOGDIR/next-dev.log)"
