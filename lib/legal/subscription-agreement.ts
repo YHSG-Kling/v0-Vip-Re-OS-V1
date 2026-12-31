@@ -501,6 +501,10 @@ export interface AcceptanceRowInput {
   /** Legal r3b: the values that fill the agreement's run-time fields — the session tenant's record and the platform operator's
    *  (subscriberLegalFieldValues, loadPlatformLegalFieldValues). The fill is done HERE, deterministically, never trusted from a screen. */
   fieldValues?: Readonly<Record<string, LegalFieldValue | null | undefined>> | null
+  /** Legal r4 (P2.4): the brokerage's latest signature of this template, which this one follows (null for the first). Kept on the
+   *  row as signature.supersedes_signature_id: m1611 allows ONE signature after each earlier one, so a name changed A → B → A is
+   *  signed again each time (a new link in the chain) and two clicks of the same re-acceptance record one. */
+  supersedesSignatureId?: string | null
 }
 
 /**
@@ -541,6 +545,7 @@ export function buildAcceptanceRow(input: AcceptanceRowInput): { ok: true; row: 
       accepted_document_path: t.body_text?.trim() ? null : t.body_storage_path ?? null,
       signed_name: signedName,
       signature: { method: input.method ?? ACCEPTANCE_METHOD, typed_name: signedName, typed_title: title, signed_at: at, content_sha256: contentSha, version_label: t.version_label ?? null, template_version: t.version,
+        supersedes_signature_id: input.supersedesSignatureId ?? null,
         // The exact filled text's fingerprint, and each value with the record it came from (who, what, from where). content_sha256
         // stays the version's own fingerprint — what the approval matched — so the version is still found by it.
         ...(fill ? { filled: { text_sha256: fill.sha256, fields: fill.fields } } : {}) },
