@@ -568,6 +568,40 @@ async function main() {
   rm = rWorld({ daysLeft: 20 }); reset(); const sentBefore = ccMail.length
   const cc3: any = await quiet(() => ops.sendCancellationConfirmation?.(rm, { id: S1, brokerage_id: B1 }, null, ccDeps(rm)))
   check("9t-6h CONTRAST no recorded end date: no email states a date, platform billing is told, and the result says held", ccMail.length === sentBefore && !!cc3?.held && staff.length >= 1, { cc3, staff: staff.length })
+  // 9t-6k (legal r4, P2.2): ONE cancellation notice, dated from Stripe's own answer. The staff door reads the end off Stripe's reply
+  // to its own cancel (stripeCancelAtPeriodEnd, driven against the stub client), and the webhook off the subscription Stripe then
+  // sends — scheduled (updated) and ended (deleted) — through the one rule; the notice's ledger cycle is that date, so whichever
+  // runs second sends nothing. An immediate cancel is said as ended. Driven in memory (SIMULATED).
+  {
+    const PE = Math.floor((Math.floor((T0 + 20 * DAY) / DAY) * DAY + 12 * 3_600_000) / 1000)
+    const dayOf9k = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
+    const key9k = process.env.STRIPE_SECRET_KEY; process.env.STRIPE_SECRET_KEY = "sk_test_proof"; G.__LP2.periodEnd = PE; G.__LP2.stripeUpdates = []
+    const doorAnswer: any = await quiet(() => ops.stripeCancelAtPeriodEnd?.("sub_lp2"))
+    if (key9k === undefined) delete process.env.STRIPE_SECRET_KEY; else process.env.STRIPE_SECRET_KEY = key9k
+    const updatedEnds = ops.stripeCancellationEndsAt?.({ id: "sub_lp2", status: "active", cancel_at_period_end: true, cancel_at: PE, current_period_end: PE })
+    const deletedEnds = ops.stripeCancellationEndsAt?.({ id: "sub_lp2", status: "canceled", cancel_at_period_end: false, cancel_at: PE, ended_at: PE, canceled_at: Math.floor(T0 / 1000), current_period_end: PE })
+    const at0 = { now: new Date(T0) }
+    rm = rWorld({ daysLeft: 20 }); reset(); const before9k = ccMail.length
+    for (const e of [doorAnswer?.endsAt ?? null, updatedEnds, deletedEnds]) await quiet(() => ops.sendCancellationConfirmation?.(rm, { id: S1, brokerage_id: B1 }, e, { ...ccDeps(rm), ...at0 }))
+    const one = ccMail.slice(before9k)
+    check("9t-6k a staff cancel followed by the webhook (the cancel scheduled, then the end) sends ONE email, dated the period end Stripe answered — not the day staff clicked",
+      doorAnswer?.applied === true && doorAnswer?.endsAt === new Date(PE * 1000).toISOString() && updatedEnds === doorAnswer.endsAt && deletedEnds === doorAnswer.endsAt
+      && one.length === 1 && String(one[0]?.text ?? "").includes(`You keep access until ${dayOf9k(PE * 1000)}`), { doorAnswer, updatedEnds, deletedEnds, n: one.length, text: String(one[0]?.text ?? "").slice(0, 400) })
+    rm = rWorld({ daysLeft: 20 }); reset(); const before9kc = ccMail.length
+    for (const e of [new Date(T0).toISOString(), updatedEnds]) await quiet(() => ops.sendCancellationConfirmation?.(rm, { id: S1, brokerage_id: B1 }, e, { ...ccDeps(rm), ...at0 }))
+    check("9t-6k CONTROL the old staff door, which dated its notice the moment of the click, and the webhook send TWO emails with two dates (the case sees a second notice)", ccMail.length - before9kc === 2, ccMail.length - before9kc)
+    const nowEnds = ops.stripeCancellationEndsAt?.({ id: "sub_lp2", status: "canceled", cancel_at_period_end: false, cancel_at: null, ended_at: Math.floor(T0 / 1000), canceled_at: Math.floor(T0 / 1000), current_period_end: PE })
+    rm = rWorld({ daysLeft: 20 }); reset(); const before9ki = ccMail.length
+    await quiet(() => ops.sendCancellationConfirmation?.(rm, { id: S1, brokerage_id: B1 }, nowEnds, { ...ccDeps(rm), now: new Date(T0 + 60_000) }))
+    const nowText = String(ccMail[before9ki]?.text ?? "")
+    check("9t-6k an IMMEDIATE cancel is dated when Stripe ended it and said as ended — never a promise of access",
+      nowEnds === new Date(Math.floor(T0 / 1000) * 1000).toISOString() && ccMail.length - before9ki === 1 && /Your access ended on [A-Z][a-z]+ \d{1,2}, \d{4}\b/.test(nowText) && !/keep access/.test(nowText), nowText.slice(0, 300))
+    const datedFromStripe = (door: string, hook: string) => /stripeEndsAt\.set\(s\.id, r\.applied \? r\.endsAt \?\? null/.test(door) && /const endsAt = stripeEndsAt\.get\(s\.id\) \?\? null/.test(door)
+      && /const endsAt = stripeCancellationEndsAt\(sub\)/.test(hook) && /endsAt = stripeCancellationEndsAt\(await stripe\.subscriptions\.update\(subscriptionId!, \{ cancel_at_period_end: true \}\)\)/.test(code("lib/billing/stripe-subscription-ops.ts"))
+    const doorSrc9k = code("app/actions/superadmin/brokerage-management.ts"), hookSrc9k = code("app/api/billing/webhook/route.ts")
+    check("9t-6k the staff door dates the notice from Stripe's answer to its own cancel, and the webhook from the same rule", datedFromStripe(doorSrc9k, hookSrc9k))
+    check("9t-6k CONTROL the finder sees a door that dates the notice itself", !datedFromStripe(doorSrc9k.replace("const endsAt = stripeEndsAt.get(s.id) ?? null", "const endsAt = new Date().toISOString()"), hookSrc9k))
+  }
   // 9t-6j (legal r3, WIRED): every door that cancels confirms on the ONE rail — the staff door (only where the renewal is stopped)
   // and the Stripe webhook (a portal or dashboard cancel arrives as an update; an end as a deletion). Read from stripped source.
   const caseBody = (src: string, label: string) => { const i = src.indexOf(`case "${label}"`); if (i < 0) return ""; const j = src.indexOf("break\n      }", i); return src.slice(i, j < 0 ? undefined : j) }
