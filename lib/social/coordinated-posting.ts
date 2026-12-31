@@ -1224,8 +1224,11 @@ export async function requeueHeldPosts(svc: any, brokerageId: string, seat: { us
   const why = waits ? "AI actions wait for approval in this brokerage" : "it was due more than a day ago"
   return withActionLedger({ brokerageId, action: "social.post.hold_requeue", actor: { type: "system" }, subject: { type: "users", id: seat.userId }, riskClass: "LOW_RISK_WRITE", detail: { platform: seat.platform, requeued: fresh.length, reapprove: again.length } }, async (): Promise<{ requeued: number; reapprove?: number; error?: string }> => {
     const out = { requeued: 0, reapprove: 0 }
-    const move = async (postIds: string[], values: Record<string, unknown>) => svc.from("social_posts").update({ error_count: 0, updated_at: now.toISOString(), ...values })
-      .eq("brokerage_id", brokerageId).eq("status", "draft").in("id", postIds).like("error_message", `${PARKED} (account)%`).select("id")
+    const move = async (postIds: string[], values: Record<string, unknown>) => {
+      const { data, error } = await svc.from("social_posts").update({ error_count: 0, updated_at: now.toISOString(), ...values })
+        .eq("brokerage_id", brokerageId).eq("status", "draft").in("id", postIds).like("error_message", `${PARKED} (account)%`).select("id")
+      return { data, error }
+    }
     if (fresh.length) {
       const r = await move(fresh, { status: "scheduled", error_message: null })
       if (r.error) return { ...out, error: r.error.message }

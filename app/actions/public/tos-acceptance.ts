@@ -160,7 +160,9 @@ async function appendReceipts(svc: any, rows: readonly ReceiptRow[]): Promise<Ap
       const { [column]: _absent, ...rest } = send
       send = rest
       if (column === "content_sha256") out.hashStored = false
-      r = await svc.from("platform_tos_acceptances").insert(send).select("id, tos_version")
+      const again = await svc.from("platform_tos_acceptances").insert(send).select("id, tos_version")
+      if (!again.error) return again
+      r = again
     }
     return r
   }
