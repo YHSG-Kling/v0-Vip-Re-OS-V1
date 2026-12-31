@@ -118,7 +118,7 @@ const BLANK_RE = /\[\[\s*([^\[\]\n]{1,80}?)\s*\]\]|\{\{\s*([^{}\n]{1,80}?)\s*\}\
 // What a field is filled from is LEGAL_FIELD_GROUP below. A BUSINESS TERM (the owner's choice: caps, law, forum, refunds, notice
 // periods, audit scope) is never declared, so it stays an open blank and nothing that holds one binds anyone.
 export const LEGAL_RUN_TIME_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  "platform_terms": ["EFFECTIVE_DATE", "PLATFORM_LEGAL_ENTITY", "PLATFORM_ENTITY_TYPE_AND_STATE", "PLATFORM_NOTICE_ADDRESS", "PLATFORM_NOTICE_EMAIL"],
+  "platform_terms": ["EFFECTIVE_DATE", "PLATFORM_LEGAL_ENTITY", "PLATFORM_ENTITY_TYPE_AND_STATE", "PLATFORM_NOTICE_ADDRESS", "PLATFORM_NOTICE_EMAIL", "GOVERNING_LAW", "VENUE", "FEDERAL_VENUE"],
   "subscription_agreement": ["EFFECTIVE_DATE", "PLATFORM_NOTICE_EMAIL"],
   "platform_privacy_notice": ["EFFECTIVE_DATE", "AI_VENDOR_RETENTION_TERMS", "PRIVACY_CONTACT_EMAIL", "PLATFORM_NOTICE_ADDRESS"],
   "consumer_privacy_notice": ["EFFECTIVE_DATE", "BROKERAGE_LEGAL_NAME", "BROKERAGE_ADDRESS", "BROKERAGE_PRIVACY_EMAIL", "BROKERAGE_RETENTION_SCHEDULE", "BROKERAGE_SALE_OR_SHARE_STATEMENT", "RESPONSE_DAYS"],
@@ -143,6 +143,9 @@ const LEGAL_FIELD_GROUP: Readonly<Record<string, "subscriber" | "platform">> = {
   PLATFORM_LEGAL_ENTITY: "platform", PLATFORM_ENTITY_TYPE_AND_STATE: "platform", PLATFORM_NOTICE_ADDRESS: "platform", PLATFORM_NOTICE_EMAIL: "platform",
   PRIVACY_CONTACT_EMAIL: "platform", SECURITY_CONTACT_EMAIL: "platform", ABUSE_CONTACT_EMAIL: "platform", FAIR_HOUSING_CONTACT_EMAIL: "platform",
   COPYRIGHT_AGENT: "platform", HOSTING_REGION: "platform", COOKIE_INVENTORY: "platform", AI_VENDOR_RETENTION_TERMS: "platform", RESPONSE_DAYS: "platform",
+  // Legal r3c (owner approved 2026-12-31, "Approve the terms"): the governing law is the platform company's state of organization
+  // and the courts and the arbitration seat its main-office county — read from the platform's settings record, never typed in.
+  GOVERNING_LAW: "platform", VENUE: "platform", FEDERAL_VENUE: "platform",
 }
 
 /** One filled field: the form-fill engine's shape (lib/workflow/intake/form-fill-engine.ts FilledField — value, confidence and the
@@ -232,6 +235,20 @@ export function subscriberLegalFieldValues(input: {
   return out
 }
 
+/** PURE — the governing law and the forum from the platform's settings record (legal r3c/r3e): the law of the state the company is
+ *  organized in, the state courts and arbitration seat of its main-office county in that state, and the federal court as the record
+ *  names it (never derived from the county here). A county without its state names no forum; nothing on file → no value (an open
+ *  blank, so the terms bind no one). Production caller: loadPlatformLegalFieldValues. */
+function platformForumValues(brand: { stateOfOrganization?: string | null; mainOfficeCounty?: string | null; federalDistrictCourt?: string | null }): Record<string, LegalFieldValue> {
+  const out: Record<string, LegalFieldValue> = {}
+  const state = brand.stateOfOrganization?.trim(), county = brand.mainOfficeCounty?.trim()
+  if (state) out.GOVERNING_LAW = { fieldName: "GOVERNING_LAW", value: `the State of ${state}`, confidence: "high", sourceField: "platform_settings.product_brand.stateOfOrganization" }
+  if (state && county) out.VENUE = { fieldName: "VENUE", value: `${/county$/i.test(county) ? county : `${county} County`}, ${state}`, confidence: "high", sourceField: "platform_settings.product_brand.mainOfficeCounty and stateOfOrganization" }
+  const court = brand.federalDistrictCourt?.trim()
+  if (court) out.FEDERAL_VENUE = { fieldName: "FEDERAL_VENUE", value: court, confidence: "high", sourceField: "platform_settings.product_brand.federalDistrictCourt" }
+  return out
+}
+
 /** The platform operator's values: its settings record (platform_settings.product_brand — the legal name and postal address its
  *  staff keep in the brand kit) and the response period the law fixes. A field with no record is absent, so a document naming it
  *  does not bind (platformFieldsMissing). A refused read holds only the statutory figure (fail closed). Production callers: the
@@ -247,6 +264,7 @@ export async function loadPlatformLegalFieldValues(svc: Client): Promise<Record<
     const brand = resolveProductBrand((data as { product_brand?: unknown } | null)?.product_brand)
     if (brand.legalName) out.PLATFORM_LEGAL_ENTITY = { fieldName: "PLATFORM_LEGAL_ENTITY", value: brand.legalName, confidence: "high", sourceField: "platform_settings.product_brand.legalName" }
     if (brand.postalAddress) out.PLATFORM_NOTICE_ADDRESS = { fieldName: "PLATFORM_NOTICE_ADDRESS", value: brand.postalAddress, confidence: "high", sourceField: "platform_settings.product_brand.postalAddress" }
+    Object.assign(out, platformForumValues(brand))
   } catch { /* the statutory figure alone */ }
   return out
 }

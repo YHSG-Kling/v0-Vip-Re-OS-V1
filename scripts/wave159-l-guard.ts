@@ -1196,8 +1196,12 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
     check(`R3B the published texts' blanks sort into three groups — ${groupA.size} subscriber (${[...groupA].join(", ")}), ${groupB.size} platform (${[...groupB].join(", ")}), ${groupC.size} business terms (${[...groupC].join(", ") || "none"}) — and no blank is in two`,
       groupA.size > 0 && groupB.size > 0 && [...groupA].every((x) => !groupB.has(x) && !groupC.has(x)) && [...groupB].every((x) => !groupC.has(x)), { groupA: [...groupA], groupB: [...groupB], groupC: [...groupC] })
     const allValues = Object.fromEntries([...groupA, ...groupB, ...groupC].map((n) => [n, v(n, `value of ${n}`)]))
-    const leftC = texts.filter((d) => agreement.openLegalBlanks(fillFn(d.text, d.key, allValues).text, d.key).length !== agreement.openLegalBlanks(d.text, d.key).length).map((d) => d.key)
-    check("R3B a business term is never filled, whatever value is passed for it: every one stays an open blank and keeps its document from binding", leftC.length === 0, leftC)
+    // STRICTER (legal r3c): the owner approved the business terms, so the published set holds none — the check also runs on each
+    // text with a planted business term, so it can never pass because there is nothing left to try.
+    const triedC = [...texts, ...texts.map((d) => ({ ...d, text: `${d.text}\n[[SUPER_CAP]]` }))]
+    const leftC = triedC.filter((d) => { const before = agreement.openLegalBlanks(d.text, d.key); return before.length === 0 ? false : agreement.openLegalBlanks(fillFn(d.text, d.key, { ...allValues, SUPER_CAP: v("SUPER_CAP", "a planted cap") }).text, d.key).length !== before.length }).map((d) => d.key)
+    const plantedTried = triedC.length - texts.length
+    check(`R3B a business term is never filled, whatever value is passed for it: every one stays an open blank and keeps its document from binding (${plantedTried} planted business terms tried)`, leftC.length === 0 && plantedTried === texts.length && texts.length > 0, leftC)
     const planted = "Effective: [[EFFECTIVE_DATE]]. Notices: [[PLATFORM_NOTICE_EMAIL]]. Refunds: [[REFUND_POLICY]]."
     const plantedFill = fillFn(planted, "subscription_agreement", { EFFECTIVE_DATE: v("EFFECTIVE_DATE", "January 2, 2027", "the moment of acceptance"), PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "notices@platform.example", "platform_settings"), REFUND_POLICY: v("REFUND_POLICY", "a planted refund term") })
     check("R3B POSITIVE CONTROL the filler fills a declared field from its value and keeps the source (the form-fill shape), and the fingerprint is of the filled text — while the business term beside it stays blank",
@@ -1256,6 +1260,70 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
     check("R3B no model writes a value: the doors that read the values import no model client (a deterministic lookup only)", modelFree)
     check("R3B the documents that declare record-filled fields are the published set's own keys (a declared key no document has would fill nothing)", Object.keys(runTime).every((k) => texts.some((d) => d.key === k)), Object.keys(runTime))
   } else check("R3B fillLegalRunTimeFields, subscriberLegalFieldValues and signedLegalNameChanged load", false)
+
+  // ── R3C (legal r3c/r3e, owner 2026-12-31: "Approve the terms"; the company is organized in Florida; "main office is in santa
+  // rosa") ─ the approved business terms are written into the texts and no business-term blank is left; the governing law, the
+  // courts and the arbitration seat are VALUES on the platform's settings record, never words in a text; the higher liability
+  // limit names only the controls the code has; refunds are discretionary beyond those required, never automatic, no 14-day option.
+  {
+    const loadPlatform = agreement.loadPlatformLegalFieldValues as ((svc: any) => Promise<Record<string, any>>) | undefined
+    const fill = agreement.fillLegalRunTimeFields as ((t: string, k: string | null, v: Record<string, any>) => { text: string; missing: Array<{ fieldName: string; group: string }> }) | undefined
+    const terms = texts.find((d) => d.key === "platform_terms"), subscription = texts.find((d) => d.key === "subscription_agreement")
+    if (typeof loadPlatform === "function" && typeof fill === "function" && terms && subscription) {
+      const businessBlanks = (set: any[]) => set.flatMap((d) => agreement.openLegalBlanks(d.text, d.key).map((b: string) => `${d.key}:${b}`))
+      const left = businessBlanks(texts)
+      check(`R3C the published set holds no business-term blank (the owner approved the terms 2026-12-31): ${left.length} of ${texts.length} documents' blanks are business terms`, left.length === 0, left)
+      check("R3C POSITIVE CONTROL the same finder sees a business term planted in the Platform Terms", businessBlanks([{ ...terms, text: `${terms.text} [[SUPER_CAP]]` }]).join() === "platform_terms:SUPER_CAP")
+      // The fixture IS the record the integrator applies: the values are read from the migration, never restated here.
+      const mig = stripComments(raw("supabase/migrations/m1612-the-platform-company-is-organized-in-florida.sql"))
+      const recorded: Record<string, string> = {}
+      for (const m of mig.matchAll(/'(stateOfOrganization|mainOfficeCounty|federalDistrictCourt)'\s*,\s*'([^']+)'/g)) recorded[m[1]] = m[2]
+      check(`R3C the settings record the integrator applies holds the owner's state, main-office county and federal court as values (${Object.entries(recorded).map(([k, x]) => `${k}=${x}`).join("; ")}), merged over the record's other keys`,
+        recorded.stateOfOrganization === "Florida" && recorded.mainOfficeCounty === "Santa Rosa" && /Northern District of Florida$/.test(recorded.federalDistrictCourt ?? "") && /product_brand\s*=\s*coalesce\(product_brand,\s*'\{\}'::jsonb\)\s*\|\|/.test(mig), recorded)
+      const brandSvc = (brand: unknown) => ({ from: () => ({ select: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { product_brand: brand }, error: null }) }) }) }) })
+      const stateOnly = await loadPlatform(brandSvc({ stateOfOrganization: recorded.stateOfOrganization }))
+      const full = await loadPlatform(brandSvc(recorded))
+      const fs1 = fill(terms.text, "platform_terms", stateOnly), fs2 = fill(terms.text, "platform_terms", full)
+      const forum = ["GOVERNING_LAW", "VENUE", "FEDERAL_VENUE"]
+      check("R3C FLORIDA FIXTURE the state alone fills the governing law (\"the State of Florida\", from stateOfOrganization) and leaves the county and the federal court open in the platform group — neither is guessed from the state",
+        /governed by the law of the State of Florida,/.test(fs1.text) && stateOnly.GOVERNING_LAW?.sourceField === "platform_settings.product_brand.stateOfOrganization"
+        && ["VENUE", "FEDERAL_VENUE"].every((n) => fs1.missing.some((m) => m.fieldName === n && m.group === "platform")), fs1.missing)
+      check("R3C FLORIDA FIXTURE with the record whole, the arbitration is seated in Santa Rosa County, Florida, and a court claim is heard in the state courts located there or in the United States District Court for the Northern District of Florida — each value naming its record",
+        /seated in Santa Rosa County, Florida, and/.test(fs2.text) && /state courts located in Santa Rosa County, Florida, or in the United States District Court for the Northern District of Florida\./.test(fs2.text)
+        && !fs2.missing.some((m) => forum.includes(m.fieldName)) && forum.every((n) => /^platform_settings\.product_brand\./.test(full[n]?.sourceField ?? "")), fs2.missing)
+      // The documents that take the forum from the record (derived: their declared fields include one) type none of it in. Another
+      // text may name a state's own law as an example (the calling terms cite Florida's calling hours) — that is not the forum.
+      const placeWords = /Florida|Santa Rosa|Northern District/
+      const forumDocs = texts.filter((d) => (runTime[d.key] ?? []).some((f) => forum.includes(f)))
+      const typedIn = forumDocs.filter((d) => placeWords.test(d.text)).map((d) => d.key)
+      check(`R3C no text that takes its forum from the record (${forumDocs.map((d) => d.key).join(", ")}) types the state, the county or the district in: they reach a reader only from the settings record`, forumDocs.length > 0 && typedIn.length === 0, typedIn)
+      check("R3C POSITIVE CONTROL the same finder sees them in the filled Platform Terms", placeWords.test(fs2.text))
+      const forumDoc = { key: "platform_terms", versionLabel: "v-r3c", text: "Law: [[GOVERNING_LAW]]. Seat: [[VENUE]]. Court: [[FEDERAL_VENUE]].", approvalContractType: "platform_terms", openPromises: [] as any[] }
+      const fdSha = contentHash(forumDoc.text)
+      const fdRow = [{ contract_type: "platform_terms", version_label: "v-r3c", content_sha256: fdSha, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: "2027-01-01T00:00:00.000Z", updated_at: "2027-01-01T00:00:00.000Z" }]
+      const noCounty = agreement.legalDocumentBinding({ ...forumDoc, sha256: fdSha }, fdRow, stateOnly)
+      check("R3C an approved, active version whose county and federal court the record does not hold binds no one, and names them (fail closed)", noCounty.binding === false && /VENUE/.test(noCounty.reason) && /FEDERAL_VENUE/.test(noCounty.reason), noCounty)
+      check("R3C CONTROL the same version with the whole Florida record binds", agreement.legalDocumentBinding({ ...forumDoc, sha256: fdSha }, fdRow, full).binding === true)
+      const { resolveProductBrand } = await import("../lib/platform/product-brand")
+      const kept = resolveProductBrand({ ...recorded, legalName: "x" }), refusedPlace = resolveProductBrand({ mainOfficeCounty: "Santa Rosa'; drop table x;--", federalDistrictCourt: "<b>court</b>", stateOfOrganization: "F1orida" })
+      check("R3C the brand record keeps the three values through its one resolver (so a later brand save keeps them) and refuses anything that is not a place or court name",
+        kept.stateOfOrganization === recorded.stateOfOrganization && kept.mainOfficeCounty === recorded.mainOfficeCounty && kept.federalDistrictCourt === recorded.federalDistrictCourt
+        && refusedPlace.mainOfficeCounty === null && refusedPlace.federalDistrictCourt === null && refusedPlace.stateOfOrganization === null, { kept, refusedPlace })
+      // The higher limit covers a send the platform's own controls should have blocked, and names only the controls the code has.
+      // The higher-limit clause and the list it introduces (up to the next paragraph that is not a list item).
+      const at = terms.text.indexOf("two times"), higher = (at < 0 ? "" : terms.text.slice(at).split(/\n\n(?!- )/)[0]) as string
+      const gate = stripComments(raw("lib/communication/tcpa-gate.ts")), stopGate = stripComments(raw("lib/kernel/compliance/require-contact-consent.ts"))
+      const hasControls = (g: string, sg: string) => /checkQuietHours\(/.test(g) && /export\s+(async\s+)?function\s+\w+/.test(sg) && /stop|opt[_-]?out|revok/i.test(sg)
+      check("R3C the higher liability limit names a send after a recorded stop request and a send outside the calling hours the Service applies — the two controls the code has (the recorded stop and the calling-hours check)",
+        /recorded a stop request/.test(higher) && /outside the calling hours/.test(higher) && hasControls(gate, stopGate), higher.slice(0, 400))
+      check("R3C CONTROL the finder fails when the calling-hours check leaves the gate", !hasControls(gate.replace(/checkQuietHours\(/g, "noQuietHours("), stopGate))
+      const refunds = (subscription.text.match(/\*\*Refunds\.\*\*[\s\S]*?(?=\n\*\*[A-Z]|\n#|$)/) ?? [""])[0] as string
+      const fourteen = (t: string) => /\b(14|fourteen)[- ]days?\b/i.test(t)
+      check("R3C the refund terms: through the payment processor to the original payment method, discretionary beyond the refunds the section requires, never automatic, and no 14-day option",
+        refunds.length > 0 && /through our payment processor, to the original payment method/.test(refunds) && /at our discretion/.test(refunds) && /No refund is made automatically\./.test(refunds) && !fourteen(refunds), refunds.slice(0, 300))
+      check("R3C CONTROL the finder sees a 14-day refund promise planted in the section", fourteen(`${refunds} We refund an annual plan canceled within 14 days.`))
+    } else check("R3C loadPlatformLegalFieldValues, the filler and the Platform Terms and Subscription Agreement texts load", false)
+  }
 
   // ── O3 earlier versions: exactly the recorded ones, verified, never the current one; the page's production rule ───────────
   const prevFn = agreement.previousLegalVersions as ((h: any[], p: any[], c: any[], a?: any[]) => any[]) | undefined

@@ -13,6 +13,7 @@ Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-00-R2 · Company: VIPAge
 - every counsel question is answered;
 - every Document ID ends -R2.
 - later, within the set: 02, 03, 07, 09 and 10 are R3 (`v2026-12-31`, 2026-12-31): 03, 07 and 09 for the owner's ruling that there is no toll-free line, 02 for the annual reminder when the first notice is late or its window is missed, 10 for who can appear in an ad, as the Service enforces it. Their revision line names the change.
+- later still, 2026-12-31: the owner approved the business terms ("Approve the terms"). 01 and 06 are R3 (`v2026-12-31`) and 02 is R4 (`v2026-12-31b`): every business-term blank is written in (liability limits, disputes and arbitration, refunds without the undecided 14-day option, subprocessor notice, 72-hour incident notice, verification). The governing law, the courts and the arbitration seat are read from the platform's settings record (Santa Rosa County, Florida, owner 2026-12-31; held there once migration m1612 is applied). Refunds are made through the payment processor, at our discretion apart from those the agreement requires, and never automatically. Every earlier version stays readable.
 
 **Consolidates.** This index sits beside `docs/legal/drafts/v2026-12-04/00-README-INDEX-AND-STATUS.md` (the earlier inventory and gaps) and `docs/legal/README.md`. The earlier folders stay the record of what was submitted; this folder is the set the product serves.
 
@@ -118,19 +119,19 @@ One row per document in the existing acceptance store (`platform_tos_acceptances
 | Decision | What it settles | Status 2026-12-30 |
 |---|---|---|
 | D1 | The company's registered legal name, entity type and state (`PLATFORM_LEGAL_ENTITY`, `PLATFORM_ENTITY_TYPE_AND_STATE`) | OPEN — owner fact |
-| D2 | Disputes: governing law, venue, courts or arbitration, class waiver, informal period (`GOVERNING_LAW`, `VENUE`, `DISPUTE_FORUM`, `ARBITRATION_PROVIDER`, `CLASS_WAIVER`, `DISPUTE_INFORMAL_PERIOD_DAYS`) | OPEN — recommended defaults in memo part C |
-| D3 | Liability caps (`LIABILITY_CAP`, `SUPER_CAP`) | OPEN — recommended defaults in memo part C |
+| D2 | Disputes: governing law, venue, courts or arbitration, class waiver, informal period (`GOVERNING_LAW`, `VENUE`, `DISPUTE_FORUM`, `ARBITRATION_PROVIDER`, `CLASS_WAIVER`, `DISPUTE_INFORMAL_PERIOD_DAYS`) | APPROVED 2026-12-31 ("Approve the terms"), written into 01 §15. Governing law, courts and seat: the platform's settings record (Santa Rosa County, Florida, given 2026-12-31; open until the record holds it) |
+| D3 | Liability caps (`LIABILITY_CAP`, `SUPER_CAP`) | APPROVED 2026-12-31, written into 01 §13 and 06 §11 |
 | D4 | Service level (`SLA`) | FILLED: none unless a signed order form states one |
 | D6 | Numbers the code already holds (`TRIAL_LENGTH_DAYS`, `PAST_DUE_GRACE_DAYS`) | FILLED: 14 and 7, from the code |
 | D7 | Prices stay in the plan catalog (`PRICE_SEAT_PACKAGE`, `PRICE_AI_OVERAGE_PER_UNIT`) | FILLED: removed from the text |
 | D8 | Data after a subscription ends (`EXPORT_WINDOW_DAYS`, `POST_TERMINATION_RETENTION_DAYS`, `RETENTION_SCHEDULE`) | FILLED by the owner's ruling "Keep no clock" (OI-W160-6): no timer; deletion on request, acknowledged in 2 business days and done or explained in 30 days. The one statutory exception is voice and face models (documents 06 and 07) |
-| D9 | Contacts and notice timing (`PLATFORM_NOTICE_ADDRESS`, `PLATFORM_NOTICE_EMAIL`, `PRIVACY_CONTACT_EMAIL`, `SECURITY_CONTACT_EMAIL`, `ABUSE_CONTACT_EMAIL`, `FAIR_HOUSING_CONTACT_EMAIL`, `INCIDENT_NOTICE_HOURS`) | OPEN — owner facts; recommended 72 hours |
+| D9 | Contacts and notice timing (`PLATFORM_NOTICE_ADDRESS`, `PLATFORM_NOTICE_EMAIL`, `PRIVACY_CONTACT_EMAIL`, `SECURITY_CONTACT_EMAIL`, `ABUSE_CONTACT_EMAIL`, `FAIR_HOUSING_CONTACT_EMAIL`, `INCIDENT_NOTICE_HOURS`) | OPEN — owner facts (the contacts). The 72 hours are APPROVED 2026-12-31 (06 §6) |
 | D10 | Use of de-identified data across subscribers (`CROSS_TENANT_AGGREGATE_USE`) | FILLED: none without written agreement |
 | D11 | What AI service providers keep (`AI_VENDOR_RETENTION_TERMS`) | OPEN — read from the signed provider terms |
 | D12 | Hosting region (`HOSTING_REGION`) | OPEN — read from the hosting consoles |
-| D13 | Subprocessor notice and audit rights (`SUBPROCESSOR_NOTICE_DAYS`, `AUDIT_RIGHTS_SCOPE`) | OPEN — recommended defaults in memo part C |
+| D13 | Subprocessor notice and audit rights (`SUBPROCESSOR_NOTICE_DAYS`, `AUDIT_RIGHTS_SCOPE`) | APPROVED 2026-12-31, written into 06 §4 and §9 |
 | D17 | State-specific rules (`AI_DISCLOSURE_RULE`, `QUIET_HOURS_WINDOW`, `STATE_SMS_RULES`, `REVOCATION_HONOR_DAYS`, `CONSENT_RECORD_RETENTION_YEARS`, `VOICE_DATA_RETENTION_DAYS`, `BIOMETRIC_CONSENT_STATES`, `STATE_PROTECTED_CLASSES`, `STATE_BPO_CMA_RULES`) | FILLED: one national floor meeting the strictest verified state, in each document |
-| Others | `REFUND_POLICY`, `COOKIE_INVENTORY`, `COPYRIGHT_AGENT`, `EFFECTIVE_DATE` | OPEN — memo part C; the effective date is set at approval |
+| Others | `COOKIE_INVENTORY`, `COPYRIGHT_AGENT`, `EFFECTIVE_DATE` | OPEN — memo part C; the effective date is filled from each acceptance. `REFUND_POLICY` APPROVED 2026-12-31, written into 02 §5 without the undecided 14-day option |
 
 D5 and D14 to D16 are not used by this set.
 

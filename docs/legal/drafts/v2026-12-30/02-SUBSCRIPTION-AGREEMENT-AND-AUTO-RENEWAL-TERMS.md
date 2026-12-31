@@ -1,8 +1,10 @@
 # Subscription Agreement and Automatic Renewal Terms
 
-Version: v2026-12-31 (a revision within the v2026-12-30 set) · Document ID: VIP-LEGAL-W159-SUB-02-R3 · Document key: `subscription_agreement` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
+Version: v2026-12-31b (a revision within the v2026-12-30 set) · Document ID: VIP-LEGAL-W159-SUB-02-R4 · Document key: `subscription_agreement` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
 
 **Status.** CLEARED WORDING — HELD for the owner's approval record (index §4 step 5). Not binding until that record exists: `lib/legal/subscription-agreement.ts::legalDocumentBinding` binds a version only when an approved, active `platform_contract_templates` row of type `subscription_agreement` records this exact text, its version label and its fingerprint. That approval type already exists (m481 / m959), so no schema change is needed. Release gate G159-R3 is NOT MET until the record exists.
+
+**Revision.** R4, 2026-12-31: the owner approved the business terms (2026-12-31, "Approve the terms"), so §5 states the refund terms in place of the blank: no refund for a partial period; a pro-rata refund when we end the Service without cause or for our uncured breach, after an unresolved subprocessor objection, or after a material adverse change; billing errors refunded within one billing cycle; charges disputed within 60 days; spent pass-through costs not refunded. The optional 14-day first-annual refund is left out (not decided). Every refund is made through the payment processor to the original payment method; a refund the section does not require is at our discretion; none is made automatically (owner, 2026-12-31). The rest of the text is R3's.
 
 **Revision.** R3, 2026-12-31: §3 now says what happens to the annual reminder when the first notice is late (it comes before the moved charge date) and when its window is missed (billing staff are told, and the first notice is the notice for that renewal). The rest of the text is R2's.
 
@@ -30,7 +32,7 @@ It meets the federal Restore Online Shoppers' Confidence Act and the strictest s
 | Variable | Meaning | Status |
 |---|---|---|
 | `[[EFFECTIVE_DATE]]` | Date the approved version takes effect | Set at approval (index §4 step 5) |
-| `[[REFUND_POLICY]]` | Refunds for partial periods | OPEN — owner. Recommended default in the clearance memo, part C |
+| `[[REFUND_POLICY]]` | Refunds | FILLED — the owner approved the value 2026-12-31 ("Approve the terms"); written into §5 ("Refunds"), without the optional 14-day first-annual refund the owner has not decided. Refunds are made through the payment processor to the original payment method, at our discretion apart from the refunds §5 requires, and none automatically (owner, 2026-12-31) |
 | `[[PLATFORM_NOTICE_EMAIL]]` | Email address for cancellation and notices | OPEN — owner (D9). Recommended default in the clearance memo, part C |
 | `[[TRIAL_LENGTH_DAYS]]` | Length of the free trial | FILLED: 14, the value in `app/actions/auth/signup-brokerage.ts` (D6) |
 | `[[PAST_DUE_GRACE_DAYS]]` | Days access continues after a failed payment | FILLED: 7, the value in `lib/billing/past-due-clock.ts` (D6) |
@@ -41,7 +43,7 @@ It meets the federal Restore Online Shoppers' Confidence Act and the strictest s
 ## Public text
 
 <!-- PUBLIC TEXT BEGIN -->
-Version v2026-12-31. Effective date: [[EFFECTIVE_DATE]].
+Version v2026-12-31b. Effective date: [[EFFECTIVE_DATE]].
 
 ### 1. What you are buying
 
@@ -106,7 +108,15 @@ You can also cancel by emailing [[PLATFORM_NOTICE_EMAIL]].
 
 Cancellation stops the next renewal. You keep access until the end of the period you have paid for. Canceling deletes nothing (section 10). We confirm every cancellation by email.
 
-Refunds: [[REFUND_POLICY]]
+**Refunds.** Cancellation takes effect at the end of the current billing period, and no refund is given for a partial period. We refund the prepaid fees for the unused part of the period, pro rata, if:
+
+- we end the Service without cause, or for our own breach that we do not cure;
+- you end the affected part of the Service because your objection to a new subprocessor was not resolved (Data Processing Addendum, section 4); or
+- you end your subscription because of a material adverse change to these terms.
+
+We refund a billing error within one billing cycle. To dispute a charge, tell us within 60 days of the invoice. AI usage already used, postage and other pass-through costs are not refunded once spent. Ad spend is paid directly to the ad platform, not to us.
+
+We make every refund through our payment processor, to the original payment method. Apart from the refunds this section requires, any refund is at our discretion. No refund is made automatically.
 
 ### 6. Failed payments
 

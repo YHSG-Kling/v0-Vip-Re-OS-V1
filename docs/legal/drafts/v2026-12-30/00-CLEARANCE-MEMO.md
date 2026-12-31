@@ -480,6 +480,17 @@ The texts were read against the owner's paste history of 2026-12-30 and the ruli
      - the D-ID render paths outside the Studio.
      The partners-meeting reel does print the line (`lib/intelligence/partners-meeting.ts`). The chat notice says the assistant is automated, but not that its picture is generated.
 
+
+### A.10 Business terms approved (2026-12-31)
+
+The owner approved the business-terms sheet on 2026-12-31 ("Approve the terms"). The approved values replace the defaults recommended in part C below wherever they differ: the higher limit is two times the 12-month fees (not three), and it also covers a call or text sent after a recorded stop or outside the calling hours the Service applies; the customer's own lists, consents and content sit outside both limits; the governing law is the law of the state the platform company is organized in, not a fixed state. They are written into 01 §13 and §15 (R3), 02 §5 (R4) and 06 §4, §6, §9 and §11 (R3).
+
+- The optional 14-day first-annual refund is not decided, so it is left out entirely (no blank stands for it).
+- Refunds (owner, 2026-12-31: "yes add a refund button inside the OS as we have coupon creation trials, etc."): the text says every refund is made through the payment processor to the original payment method, that a refund the section does not require is at our discretion, and that no refund is made automatically. Staff make one from the platform console, as a credit note on the invoice they choose.
+- The governing law, the courts and the arbitration seat are read from the platform's settings record (`product_brand.stateOfOrganization`, `product_brand.mainOfficeCounty`, `product_brand.federalDistrictCourt`), never written into the text. The owner gave Florida and "main office is in santa rosa" (2026-12-31): Santa Rosa County, Florida, which lies in the Northern District of Florida (28 U.S.C. § 89(a), read 2026-12-31 at law.cornell.edu). Migration m1612 (written, not applied) records all three. Until the record holds them, the Platform Terms bind no one.
+- The 72-hour incident notice (06 §6) has no customer-notice step in the code: clause-map row PL-06-04 stays Missing (string B-33), so the Addendum binds no one until a staffed procedure exists.
+- The public texts cite no statute, so the allocation of telephone-consumer-protection risk to the customer is stated without a citation.
+
 ## Part B — In-product wording decisions (exact strings)
 
 Each string is exact. "{…}" marks a value filled at run time, and none of them is a price. Other lanes own the files. The integrator applies each string and runs that file's guards.
