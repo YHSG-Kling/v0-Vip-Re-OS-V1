@@ -130,7 +130,7 @@ export const ListingPresentationSlide: React.FC<ListingPresentationSlideProps> =
   // THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2b, P2-5) — ONE mount for both layouts (and for ListingSectionReel, which
   // renders this slide and hands it its presenter): an AI presenter narrating the slide is said in the frame on every frame.
   // No presenter → the slide renders exactly as before (FullListingPresentation's cards pass none: they show the agent's photo).
-  const line = presenterDisclosureOf({ presenter: props.presenter })
+  const line = presenterDisclosureOf({ presenter: props.presenter, avatarVideoUrl: props.avatarVideoUrl })
   if (!line) return slide
   return (
     <AbsoluteFill>
