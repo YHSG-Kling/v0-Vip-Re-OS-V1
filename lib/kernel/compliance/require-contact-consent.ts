@@ -25,7 +25,7 @@ import { optOutChannelEntries, type OptOutChannelEntry } from '@/lib/kernel/comp
 import {
   CONSENT_WORDING_HELD_LABEL,
   consentWordingActivation,
-  consentWordingEntry,
+  consentWordingEntry, consentWordingApprovalText, CONSENT_WORDING_STORE,
   type ConsentWordingActivation,
   type ConsentWordingApprovalRow,
 } from '@/lib/kernel/compliance/consent-component'
@@ -843,4 +843,44 @@ export async function resolveConsentWordingActivation(svc: ConsentClient, key: s
     .eq('contract_type', 'consent_wording').eq('name', key)
   if (error) return { state: 'held', key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: `The approval record could not be read (${error.message}) — held.` }
   return consentWordingActivation(entry, (data ?? []) as ConsentWordingApprovalRow[], sha)
+}
+
+/** A store wording that waits for a recorded approval, with the exact text an approval hashes (the voicemail words included). */
+export interface ConsentWordingForApproval { key: string; version: string; text: string; sha256: string }
+const consentTextSha = (text: string) => createHash("sha256").update(text).digest("hex") // as the reader hashes it: no normalizing
+export function consentWordingsForApproval(): ConsentWordingForApproval[] {
+  return CONSENT_WORDING_STORE.filter((e) => e.status === "draft_requires_approval").flatMap((e) => {
+    const text = consentWordingApprovalText(e)
+    return text === null ? [] : [{ key: e.key, version: e.version, text, sha256: consentTextSha(text) }]
+  })
+}
+
+/**
+ * Record the owner's / counsel's approval of ONE consent wording version (m1291's row). The text and its hash are built HERE
+ * from the store, never taken from the caller; `seenSha256` is what the approver read, and a text that changed since is
+ * refused. Retires only earlier rows of the SAME wording.
+ */
+export async function approveConsentWording(svc: ConsentClient, input: { key: string; seenSha256: string; actorUserId: string; note: string }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  const note = (input.note ?? "").trim()
+  if (!note) return { ok: false, error: "Name the approval: who approved this text (owner, counsel) and the date or reference" }
+  const entry = consentWordingEntry(input.key)
+  const text = entry ? consentWordingApprovalText(entry) : null
+  if (!entry || entry.status !== "draft_requires_approval" || text === null) return { ok: false, error: "That wording does not wait for an approval" }
+  const sha = consentTextSha(text)
+  if (sha !== input.seenSha256) return { ok: false, error: "The wording changed since this page was loaded — reload and read the current text" }
+  const { agreementContentHash } = await import('@/lib/legal/subscription-agreement')
+  if (sha !== agreementContentHash(text)) return { ok: false, error: "This wording's stored text cannot be hashed as the reader hashes it — it was not approved" }
+  const { data: prior, error: priorErr } = await svc.from("platform_contract_templates").select("id, version").eq("contract_type", "consent_wording").eq("name", entry.key)
+  if (priorErr) return { ok: false, error: priorErr.message }
+  const latest = ((prior ?? []) as Array<{ id: string; version: number }>).sort((x, y) => y.version - x.version)[0]
+  // Recorded as the other documents are: the one draft writer, the one approval, the one activation (lib/legal).
+  const { reviseSubscriptionTemplate, approveSubscriptionTemplate, activateSubscriptionTemplate } = await import('@/lib/legal/subscription-agreement')
+  const drafted = await reviseSubscriptionTemplate(svc, { id: latest?.id ?? null, name: entry.key, bodyText: text, versionLabel: entry.version, actorUserId: input.actorUserId, contractType: "consent_wording" })
+  if (!drafted.ok) return drafted
+  const id = drafted.id
+  const approved = await approveSubscriptionTemplate(svc, { templateId: id, actorUserId: input.actorUserId, note })
+  if (!approved.ok) return approved
+  const active = await activateSubscriptionTemplate(svc, { templateId: id, actorUserId: input.actorUserId })
+  if (!active.ok) return active
+  return { ok: true, id }
 }
