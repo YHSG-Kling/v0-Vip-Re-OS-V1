@@ -88,6 +88,8 @@ export interface ClientPdfSection {
   paragraphs?: string[]
   bullets?: string[]
   table?: ClientPdfTable
+  /** Ruled lines to sign on, after the section's text. `anchor` is an e-sign field anchor, printed white on its line. */
+  signatureLines?: Array<{ label: string; value?: string; anchor?: string }>
   priceCards?: ClientPdfPriceCard[]
   /** Embedded photos, laid out 2-up (a lone photo runs full width). */
   photos?: ClientPdfPhoto[]
@@ -445,6 +447,16 @@ export async function renderClientPdf(spec: ClientPdfSpec): Promise<Uint8Array> 
     for (const p of section.paragraphs ?? []) drawParagraph(c, p)
     if (section.bullets?.length) drawBullets(c, section.bullets)
     if (section.table) drawTable(c, section.table)
+    for (const l of section.signatureLines ?? []) {
+      ensure(c, 56)
+      c.y -= 28
+      if (l.value) c.page.drawText(l.value, { x: MARGIN_X, y: c.y + 4, size: 11, font: c.font, color: INK })
+      if (l.anchor) c.page.drawText(l.anchor, { x: MARGIN_X, y: c.y + 4, size: 6, font: c.font, color: rgb(1, 1, 1) })
+      c.page.drawLine({ start: { x: MARGIN_X, y: c.y }, end: { x: MARGIN_X + 300, y: c.y }, thickness: 0.8, color: INK })
+      c.y -= 13
+      c.page.drawText(l.label, { x: MARGIN_X, y: c.y, size: 8.5, font: c.font, color: MUTE })
+      c.y -= 8
+    }
     if (section.photos?.length) await drawPhotos(c, section.photos)
   }
 
