@@ -202,7 +202,7 @@ const ChapterScene: React.FC<{
     return (
       <AbsoluteFill style={{ color: "#fff", opacity: Math.min(enter, exit) }}>
         {/* client_footage — the seller on screen, walking the home; the clip carries its own sound. */}
-        <Video src={chapter.videoUrl as string} objectFit="cover" trimAfter={chapter.durationFrames} style={{ width: "100%", height: "100%" }} />
+        <Video src={chapter.videoUrl as string} objectFit="cover" durationInFrames={chapter.durationFrames} style={{ width: "100%", height: "100%" }} />
         <AbsoluteFill style={{ background: "linear-gradient(to top, rgba(0,0,0,0.55), transparent 35%)" }} />
         <ChapterEyebrow index={index} total={total} title={chapter.title} accentColor={brand.accentColor} />
         <WordsStrip sellerWords={chapter.sellerWords} frame={frame} durationFrames={chapter.durationFrames} />
