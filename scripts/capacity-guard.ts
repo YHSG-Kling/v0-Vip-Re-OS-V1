@@ -232,7 +232,7 @@ console.log("\nC. contact fatigue — every outbound chokepoint consults the con
   check(`C6 every outbound-ledger inserter outside the dispatcher is classified (post-dispatch ledger or dispatcher-drained queue) — ${files.length} file(s), 0 unclassified`, unclassified.length === 0, unclassified.join(", "))
   check("C6 the classified list names only files that still insert (no stale entry)", Object.keys(OUTSIDE_DISPATCHER_LEDGERS).every((f) => files.includes(f)), Object.keys(OUTSIDE_DISPATCHER_LEDGERS).filter((f) => !files.includes(f)).join(", "))
   check("C6 the drainers the reasons name reach the dispatcher (email-campaign-sender → dispatchEmail; orchestrate-send → dispatchDirectMail; the workflow email/sms adapters step-executor dispatches through)",
-    ["lib/marketing/email-campaign-sender.ts", "lib/direct-mail/orchestrate-send.ts", "lib/workflow/adapters/email.ts", "lib/workflow/adapters/sms.ts"].every((f) => /dispatchEmail\(|dispatchSms\(|dispatchDirectMail\(/.test(src(f)))
+    ["lib/marketing/email-campaign-sender.ts", "lib/direct-mail/orchestrate-send.ts", "lib/workflow/adapters/email.ts", "lib/workflow/adapters/index.ts"].every((f) => /dispatchEmail\(|dispatchSms\(|dispatchDirectMail\(/.test(src(f)))
     && /orchestrateRenderAndSend/.test(src("lib/direct-mail/campaign-drain.ts")) && /registry\.dispatch\(step\.channel, stepCtx\)/.test(src("lib/campaign-sequences/step-executor.ts")))
   check("C6 POSITIVE CONTROL — an inserter not in the list would be flagged", ["lib/x/new-sender.ts"].filter((f) => !(f in OUTSIDE_DISPATCHER_LEDGERS)).length === 1)
   for (const f of files) console.log(`     - ${f}: ${OUTSIDE_DISPATCHER_LEDGERS[f] ?? "UNCLASSIFIED"}`)

@@ -271,7 +271,7 @@ async function main() {
     check("[control] the KPI tiles render (six cards)", tiles.length === 6, tiles.length || RA.__err)
     check("C1 NEGATIVE (red at base) — a KPI tile has ONE padding (its content's p-4), not the card's py-6 on top of it (40 px of blank above the icon)",
       tiles.length === 6 && tiles.every((c) => /\bpy-0\b/.test(c) && /\bgap-0\b/.test(c) && !/\bpy-6\b/.test(c)), tiles[0])
-    const ttv = code("app/dashboard/agent/components/time-to-value-card.tsx")
+    const ttv = code("app/dashboard/agent/page.tsx")
     const ttvCard = /<Card className=\{((?:`[^`]*`)|[^}]*)\}>\s*<CardContent className="p-4">/.exec(ttv)?.[1] ?? ""
     check("C2 NEGATIVE (red at base) — the time-saved card is padded once (py-0 gap-0 on the card, p-4 inside)", /py-0/.test(ttvCard) && /gap-0/.test(ttvCard), ttvCard || "no Card tag found")
     const headerCards: Array<[string, string]> = [

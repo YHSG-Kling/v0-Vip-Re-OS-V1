@@ -8,7 +8,7 @@
  * within grace are never flagged. Pure policy layer + (creds-gated) live layer that
  * seeds a real overdue transaction, reaps, asserts, proves idempotency, cleans up.
  */
-import { classifyOverdueClosing, daysOverdue, CLOSING_OVERDUE_GRACE_DAYS, TERMINAL_TXN_STATUSES } from "../lib/transactions/closing-overdue-policy"
+import { classifyOverdueClosing, daysOverdue, CLOSING_OVERDUE_GRACE_DAYS, TERMINAL_TXN_STATUSES } from "../lib/transactions/closing-overdue-reaper"
 
 let pass = 0, fail = 0
 const fails: string[] = []

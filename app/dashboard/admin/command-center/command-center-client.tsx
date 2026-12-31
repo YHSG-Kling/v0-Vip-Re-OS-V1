@@ -13,13 +13,238 @@ import { MANAGERS } from "@/lib/kernel/manager-registry"
 import { adCallToActionLabel } from "@/lib/ads/ad-creator-types"
 import { plainLabel, CHANNEL_LABEL, PRIORITY_LABEL, SEVERITY_LABEL } from "@/app/components/layout/plain-label"
 import { ManagerTalkFeed } from "./manager-talk-feed"
-import { ManagerActivityFeed } from "./manager-activity-feed"
-import { CommandBar } from "./command-bar"
 import { TwinScenarioPanel } from "./twin-scenario-panel"
 import { NetworkBenchmarksCard } from "./network-benchmarks-card"
 import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
-import { newsletterUnreadHold } from "@/lib/kernel/newsletter/section-types" // OI-P7-9: the one "nothing is approved unread" rule
+import { newsletterUnreadHold } from "@/lib/kernel/newsletter/section-types"
+import type { ManagerActivityEntry } from "@/lib/kernel/manager-activity"
+import { ManagerChip, relTime } from "@/app/components/shared/ManagerChip"
+import { runTeamCommand } from "@/app/actions/command-center"
+
+// TOMBSTONE: app/dashboard/admin/command-center/command-bar.tsx merged here (its one importer); this file is the survivor.
+/**
+ * "Command your team" bar — the One Command Center capstone. Type a plain-language instruction
+ * ("what should I do today", "what do you know about the Hendersons", "cut a reel for 44 Birch")
+ * and it routes through the SAME dispatcher the voice admin uses (runTeamCommand → the shared
+ * dispatchTeamCommand). Read-only commands answer inline; acting verbs propose governed work into
+ * the approval gate (nothing sends autonomously). Text and voice share one brain.
+ */
+
+// Every example is GENERIC (wave 159 round QZ, fix lane FQ1): the chips named "the Hendersons", "44 Birch" and "12 Oak Street"
+// on every tenant — an empty brokerage included — so they read as records this brokerage holds. A chip is a shape of question,
+// never a client or an address the tenant does not have; the person types their own names.
+const EXAMPLES = [
+  "What should I do today?",
+  "Which deals are at risk this week?",
+  "Which past clients haven't we talked to lately?",
+  "Draft a reel for my newest listing",
+]
+
+function CommandBar() {
+  const [text, setText] = useState("")
+  const [pending, start] = useTransition()
+  const [result, setResult] = useState<{ ok: boolean; spoken: string; acting?: boolean } | null>(null)
+
+  function submit() {
+    const q = text.trim()
+    if (!q || pending) return
+    setResult(null)
+    start(async () => {
+      try {
+        const r = await runTeamCommand(q)
+        setResult(r)
+      } catch {
+        setResult({ ok: false, spoken: SERVER_UNREACHABLE_LINE })
+      }
+    })
+  }
+
+  return (
+    <section className="space-y-2">
+      <h2 className="text-lg font-semibold">Command your team</h2>
+      <Card className="space-y-3 p-4">
+        <div className="flex gap-2">
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") submit() }}
+            disabled={pending}
+            placeholder="Tell the team what to do…"
+            aria-label="Command your AI team"
+            aria-describedby="command-bar-hint"
+            className="min-h-touch min-w-0 flex-1 rounded-md border border-slate-300 bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 disabled:opacity-60"
+          />
+          <Button onClick={submit} disabled={pending || !text.trim()} className="min-h-touch">
+            {pending ? "Working…" : "Send"}
+          </Button>
+        </div>
+        {/* WHY SEND IS OFF (wave 159 round QZ pass 9, lane WC — the review: "Send" looked disabled and gave no hint). It is off
+            until there is something to send, and says so; the input points to this line (aria-describedby). */}
+        <p id="command-bar-hint" className="text-xs text-muted-foreground" data-command-hint={text.trim() ? "ready" : "empty"}>
+          {pending
+            ? "Working on it — the answer appears below."
+            : text.trim()
+              ? "Press Send or Enter. A request that acts is proposed into the approval queue first — nothing sends on its own."
+              : "Type an instruction or pick an example below — Send turns on once there is text."}
+        </p>
+
+        {!result && !pending && (
+          <div className="flex flex-wrap gap-1.5">
+            {EXAMPLES.map((ex) => (
+              // 44 px at EVERY width, 14 px text (wave 159 round QZ pass 9i, lane WK — the review at 1440: the chips were ~24px tall
+              // with 12px words; lane FR-A's 44px stopped at lg). The same chips, the same examples.
+              <button
+                key={ex}
+                type="button"
+                onClick={() => setText(ex)}
+                className="inline-flex min-h-touch items-center rounded-full bg-slate-100 px-3.5 py-1 text-sm text-slate-700 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {ex}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {result && (
+          <div className={`rounded-md px-3 py-2 text-sm ${result.ok ? "bg-slate-50 text-foreground" : "bg-amber-50 text-amber-800"}`}>
+            <p>{result.spoken}</p>
+            {result.ok && result.acting && (
+              <p className="mt-1 text-xs text-green-700">✓ Proposed into the approval gate — review it below before it sends.</p>
+            )}
+          </div>
+        )}
+      </Card>
+    </section>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/admin/command-center/manager-activity-feed.tsx merged here (its one importer); this file is the survivor.
+/**
+ * The "What the managers did" ledger — the completed-work counterpart to the
+ * "Managers talking" feed. Where that feed shows the negotiation (who told whom
+ * what) and the queue shows what's WAITING on a human, this shows what each AI
+ * manager actually DID: executed campaign actions, released client messages,
+ * swept-up stuck work, signals acted on — one chronological, manager-attributed
+ * timeline. Every row is a real record composed by loadManagerActivity; nothing
+ * here is decorative.
+ *
+ * Manager identity colors come from the canonical MANAGERS registry so the visual
+ * vocabulary can't drift from the governed roster.
+ */
+
+ // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
+
+const STATUS_STYLE: Record<ManagerActivityEntry["status"], { chip: string; label: string }> = {
+  executed:  { chip: "bg-emerald-100 text-emerald-800", label: "executed" },
+  sent:      { chip: "bg-sky-100 text-sky-800",         label: "sent" },
+  done:      { chip: "bg-slate-100 text-slate-700",     label: "done" },
+  skipped:   { chip: "bg-zinc-100 text-zinc-600",       label: "skipped" },
+  escalated: { chip: "bg-amber-100 text-amber-900",     label: "escalated" },
+  failed:    { chip: "bg-red-100 text-red-800",         label: "failed" },
+}
+
+const SOURCE_LABEL: Record<ManagerActivityEntry["source"], string> = {
+  signal: "Coordination",
+  marketing: "Campaign",
+  asset: "Media",
+  ads: "Paid ads",
+  client_message: "Client message",
+  reaper: "Self-heal",
+}
+
+// `accentFor`/`domainFor`/`initials`/`relTime`/`ManagerChip` — same-body
+// census, round 4 (2026-09-09, lane FC): DELETED, byte-identical to
+// app/components/shared/ManagerChip.tsx (imported above).
+
+/**
+ * The feed lists finished pieces of work; it does not COUNT activity. The count is the ledger's (exceptions-first-panel.tsx
+ * handledAutomaticallyFor — the SAME number the page's headline and the standup summary print), passed in as `handled`.
+ * Wave 159 round QZ, lane FA: the owner read "0 activities" in the hero, "4 manager actions in 24h" in the standup and "No
+ * manager actions recorded yet" here — three counts from three sources for one window. An empty list now says what the ONE
+ * count says, and never claims nothing happened while that count says something did.
+ */
+function feedEmptySentence(handled: { count: number; when: string } | null | undefined): string {
+  if (!handled) return "No finished work to show in this view, and the count of what ran is unavailable."
+  if (handled.count === 0) return `Nothing ran ${handled.when}.`
+  return `${pluralize(handled.count, "action")} ran ${handled.when}; none of them was a finished campaign, message, ad or clean-up job, which is what this list shows.`
+}
+
+function ManagerActivityFeed({ activity, handled = null }: { activity: ManagerActivityEntry[]; handled?: { count: number; when: string } | null }) {
+  const [showAll, setShowAll] = useState(false)
+  const managerCount = useMemo(
+    () => new Set(activity.map((a) => a.managerKey)).size,
+    [activity],
+  )
+  // Wave 150 (lane 150DAC): an empty feed SAYS so — a section that vanished read as "not built".
+  if (!activity || activity.length === 0) {
+    return (
+      // ONE line when there is nothing to list (wave 159 round QZ, fix lane FQ1 — "if there is nothing new, then dont show those
+      // sections"): a heading over a sentence that says nothing finished pushed the page's real work down.
+      <section aria-label="What the managers did">
+        <p className="text-sm text-muted-foreground" data-feed-empty><span className="font-medium text-foreground">What the managers did:</span> {feedEmptySentence(handled)}</p>
+      </section>
+    )
+  }
+  const rows = showAll ? activity : activity.slice(0, 12)
+
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {/* h3: a part of "Your AI managers" (command-center-client.tsx, lane WF). */}
+        <h3 className="font-display text-title font-normal text-vip-ink">What the managers did</h3>
+        <span className="text-xs text-muted-foreground">
+          {`${pluralize(activity.length, "finished piece", "finished pieces")} of work, most recent first`}
+          {managerCount > 1 ? ` · ${managerCount} managers` : ""}
+        </span>
+      </div>
+
+      <ol className="space-y-2">
+        {rows.map((a) => {
+          const s = STATUS_STYLE[a.status] ?? STATUS_STYLE.done
+          return (
+            <li key={a.id}>
+              <Card className="px-4 py-2.5">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <ManagerChip mkey={a.managerKey} label={a.managerLabel} />
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      {SOURCE_LABEL[a.source]}
+                    </span>
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${s.chip}`}>{s.label}</span>
+                    {a.approvedByUserId && (
+                      <span
+                        className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"
+                        title="A human approved this action before it ran"
+                      >
+                        human-approved
+                      </span>
+                    )}
+                    <span className="ml-auto text-[11px] text-muted-foreground">{relTime(a.whenISO)}</span>
+                  </div>
+                  <p className="text-sm text-foreground">{a.action}</p>
+                  {a.detail && <p className="text-xs text-muted-foreground">{a.detail}</p>}
+                </div>
+              </Card>
+            </li>
+          )
+        })}
+      </ol>
+
+      {activity.length > 12 && (
+        <button
+          type="button"
+          onClick={() => setShowAll((v) => !v)}
+          className="text-xs font-medium text-primary hover:underline"
+        >
+          {showAll ? "Show less" : `Show all ${activity.length}`}
+        </button>
+      )}
+    </section>
+  )
+}
+ // OI-P7-9: the one "nothing is approved unread" rule
 
 const SESSION_BADGE: Record<string, string> = {
   running:    "bg-green-100 text-green-800",

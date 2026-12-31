@@ -40,7 +40,7 @@ import { createRequire } from "node:module"
 import { stripComments } from "./strip-comments"
 import { memSupabase } from "./in-memory-supabase"
 import { TV_SPOT_SPEC, evaluateTvSpot, captionCuesToSrt, captionCuesToWebVtt, parseFfmpegInfo, tvTrimGainDb, type TvSpotFacts } from "../lib/video/tv-spot"
-import { masterForTv } from "../lib/video/tv-spot-master"
+import { masterForTv } from "../lib/video/tv-spot-produce"
 import { measureTvSpotFile } from "../lib/remotion/music-mixer" // wave 159 (159P): the two ffmpeg meters merged onto the one ffmpeg-static runner
 import { produceTvSpotMaster, tvSpotOf } from "../lib/video/tv-spot-produce"
 import { buildCaptionPlan } from "../lib/video/caption-plan"
@@ -228,7 +228,7 @@ async function main() {
   // the end of the file) — never the music mix above it, which is not the TV pass. A missing span fails the read, never passes it.
   const mixerCode = code("lib/remotion/music-mixer.ts"), meterAt = mixerCode.indexOf("export function ffmpegAvailable")
   check("the TV meter span is found in lib/remotion/music-mixer.ts (measureTvSpotFile lives in it)", meterAt >= 0 && mixerCode.slice(meterAt).includes("export async function measureTvSpotFile"))
-  const action = code("app/actions/tv-spot.ts"), master = `${code("lib/video/tv-spot-master.ts")}\n${meterAt >= 0 ? mixerCode.slice(meterAt) : ""}`, produce = code("lib/video/tv-spot-produce.ts")
+  const action = code("app/actions/tv-spot.ts"), master = `${code("lib/video/tv-spot-produce.ts")}\n${meterAt >= 0 ? mixerCode.slice(meterAt) : ""}`, produce = code("lib/video/tv-spot-produce.ts")
   const exportsAll = [...action.matchAll(/^export\s+(async\s+)?(function|const)\s+(\w+)/gm)]
   check("app/actions/tv-spot.ts: every export is an async function; tenant + actor from getAgentContext; the video id is a uuid-checked argument and the ONLY one", exportsAll.length === 2 && exportsAll.every((m) => m[1] && m[2] === "function") && /getAgentContext\(\)/.test(action) && !/export async function \w+\([^)]*brokerage/i.test(action) && (action.match(/\[0-9a-f-\]\{36\}/g) ?? []).length === 2)
   check("the master NEVER trims or cuts: no -t / -ss / -to arguments and no trim/atrim filter (a wrong-length spot is reported, not edited)", !/"-(t|ss|to)"/.test(master) && !/\b(a?trim)\b\s*=/.test(master))

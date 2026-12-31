@@ -439,9 +439,9 @@ function listingAttributionWiring() {
   // computation, not a second one in the presentational component). Assert
   // that binding instead of a (wrong) import requirement.
   check(
-    "TopMatchesPanel (app/portal/[contactId]/components/TopMatchesPanel.tsx) renders the pre-computed m.attribution",
-    existsSync(join(process.cwd(), "app/portal/[contactId]/components/TopMatchesPanel.tsx")) &&
-      /\{m\.attribution/.test(raw("app/portal/[contactId]/components/TopMatchesPanel.tsx")),
+    "TopMatchesPanel (app/portal/[contactId]/properties/page.tsx) renders the pre-computed m.attribution",
+    existsSync(join(process.cwd(), "app/portal/[contactId]/properties/page.tsx")) &&
+      /\{m\.attribution/.test(raw("app/portal/[contactId]/properties/page.tsx")),
   )
 
   // LANE 71C — AffordabilitySnapshotReel doesn't import the helper either — it

@@ -264,7 +264,7 @@ async function main() {
   // ═══ C. SYSTEM READINESS FOLDED ══════════════════════════════════════════════════════════════════════════════════════════
   section("C · System Readiness is one live line inside \"Complete your setup\"")
   {
-    const SR = await load("app/dashboard/agent/components/agent-system-readiness.tsx")
+    const SR = await load("app/dashboard/agent/page.tsx")
     const SV = await load("app/components/onboarding/setup-readiness-view.tsx")
     const Line = fn(SR, "AgentSystemReadiness"), View = fn(SV, "SetupReadinessCardView")
     const item = (key: string, label: string, category: string, done: boolean, required = false) => ({ key, label, category, done, required, roles: ["agent"], why: "w", href: "/settings/connections" })

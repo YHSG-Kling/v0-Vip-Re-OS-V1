@@ -9,9 +9,7 @@ import { computeManagerTrust } from "@/lib/kernel/outcome-learning"
 import { loadDealPlayLift } from "@/lib/kernel/deal-play-outcomes"
 import { createServiceClient } from "@/lib/supabase/service"
 import { CommandCenterClient, DecisionQueueProvider, DecisionRail, DecisionsJump, AuthorityControls, type AuthorityControlsProps } from "./command-center-client"
-import { TrustMeter } from "./trust-meter"
 import { EarnedAutonomyPanel } from "./earned-autonomy-panel"
-import { AutonomyAccuracyCard } from "./autonomy-accuracy-card"
 import { QuarterlyReviewCard, YourAgentsCard, teamDoorLabel } from "./quarterly-review-card"
 import { ScopeSwitcher } from "./scope-switcher"
 import { ActingAsLog } from "./acting-as-log"
@@ -40,10 +38,272 @@ import { ExceptionsFirstPanel, AuthorityInspectorPanel, LOWER_FOLD, commandCente
 import { commandCenterWorkspaces, getNavigationForRole } from "@/app/config/navigation-config"
 import { toCanonicalRoles } from "@/lib/security/types"
 import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
-import { AllocationCard } from "./allocation-card"
 import { MANAGERS, type ManagerKey } from "@/lib/kernel/manager-registry"
 import { MISSION_TYPES } from "@/lib/kernel/missions"
 import { resolveAgentWorkListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Scale } from "lucide-react"
+import type { AllocationBoard } from "@/lib/kernel/resource-allocation"
+import { recommendMarketingAllocationFormAction } from "@/app/actions/admin/improvement-proposals"
+import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
+import { ShieldCheck, Gauge, PauseCircle } from "lucide-react"
+import type { AutonomyAccuracySummary } from "@/lib/managers/accuracy-gate"
+import { pluralize } from "@/lib/utils"
+import type { ManagerOutcome } from "@/lib/kernel/outcome-learning"
+import { MIN_DECISIONS, TRUST_THRESHOLD } from "@/lib/kernel/outcome-learning"
+import { Children, type ReactNode } from "react"
+import { Badge } from "@/components/ui/badge"
+
+// TOMBSTONE: app/dashboard/admin/command-center/trust-meter.tsx merged here (its one importer); this file is the survivor.
+// THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
+
+/**
+ * THE TRUST METER — outcome learning, visible. Per-manager human-approval rates from
+ * the gate's real history (machine vetoes/supersedes excluded), plus the human's own
+ * recent rejection reasons. A manager below the trust threshold shows "initiative
+ * paused" — the same state idle-hands enforces, so what the broker sees IS what the
+ * system does. Server-rendered from live data; managers with no decisions yet show
+ * as building trust rather than a fake 100%.
+ */
+/*
+ * ONE CARD FOR MANAGER TRUST (wave 159 round QZ pass 9b, lane WF — the review, owner and office: "Autonomy is earned", "Earned
+ * autonomy:" and "Manager trust" were three look-alike cards about one subject). This card is the one place: its own record (the
+ * human approval rates) and, as PARTS of it, what the page hands in as children — the accuracy gate's glance
+ * (autonomy-accuracy-card.tsx) and the standing permissions granted from that record (earned-autonomy-panel.tsx). Each part keeps
+ * its component, data and words; only the three cards' own chrome is gone. With no parts and nothing counted it is still the one
+ * line it was (lane WC). `outcomes` null: the record could not be counted, and the card says so (fail closed).
+ */
+function TrustMeter({
+  outcomes, feedback, children = null,
+}: {
+  outcomes: Record<string, ManagerOutcome> | null
+  feedback: Record<string, string[]>
+  children?: ReactNode
+}) {
+  const parts = Children.toArray(children)
+  const rows = (Object.keys(MANAGERS) as ManagerKey[])
+    .map((key) => ({ key, label: MANAGERS[key].label, o: outcomes?.[key], fb: feedback[key] ?? [] }))
+    .filter((r) => r.o && r.o.decisions > 0)
+    .sort((a, b) => (b.o!.decisions - a.o!.decisions))
+
+  // Wave 150 (lane 150DAC): no decisions yet is SAID — trust is earned by counted human decisions.
+  // ONE LINE WHEN THERE IS NOTHING TO COUNT (wave 159 round QZ pass 9, lane WC — the review, team lead: an empty "Manager trust"
+  // card with a gap under it). The same words, in a one-line panel; the card's own bottom margin is gone in both states — the
+  // page's wrapper (mt-4) spaces it like every other card, so it no longer leaves a double gap.
+  const emptyWords = "No approvals or rejections counted yet — every decision you make in the approval queue builds each manager's record."
+  if (outcomes !== null && rows.length === 0 && parts.length === 0) {
+    return (
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-panel border border-border bg-card px-4 py-3" data-trust-empty="">
+        <h2 className="text-sm font-semibold">Manager trust — your decisions, counted</h2>
+        <p className="text-xs text-muted-foreground">{emptyWords}</p>
+      </div>
+    )
+  }
+
+  const record = outcomes === null ? (
+    <p className="text-sm text-muted-foreground" data-trust-unread="">Your approvals and rejections could not be counted right now, so no manager is shown as trusted or paused.</p>
+  ) : rows.length === 0 ? (
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1" data-trust-empty="">
+      <h3 className="text-sm font-semibold">Your decisions, counted</h3>
+      <p className="text-xs text-muted-foreground">{emptyWords}</p>
+    </div>
+  ) : (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-3">
+        <h3 className="text-sm font-semibold">Your decisions, counted</h3>
+        <span className="text-xs text-muted-foreground">
+          human approvals only · {MIN_DECISIONS}+ decisions below {Math.round(TRUST_THRESHOLD * 100)}% pauses initiative
+        </span>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {rows.map(({ key, label, o, fb }) => {
+          const rate = Math.round(o!.approvalRate * 100)
+          const paused = o!.decisions >= MIN_DECISIONS && o!.approvalRate < TRUST_THRESHOLD
+          const building = o!.decisions < MIN_DECISIONS
+          return (
+            <div key={key} className="rounded-md border p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium">{label}</span>
+                {paused
+                  ? <Badge variant="destructive">initiative paused</Badge>
+                  : building
+                    ? <Badge variant="secondary">building trust</Badge>
+                    : <Badge variant={rate >= 80 ? "default" : "secondary"}>{rate}% approved</Badge>}
+              </div>
+              <div className="mt-2 h-1.5 w-full rounded bg-muted">
+                <div
+                  className={`h-1.5 rounded ${paused ? "bg-destructive" : "bg-primary"}`}
+                  style={{ width: `${rate}%` }}
+                />
+              </div>
+              <div className="mt-1 text-xs text-muted-foreground">
+                {`${o!.approved} approved · ${o!.rejected} rejected (${pluralize(o!.decisions, "decision")})`}
+              </div>
+              {fb.length > 0 && (
+                <div className="mt-2 text-xs text-muted-foreground italic">
+                  Your recent feedback: {fb.map((f) => `“${f}”`).join(" · ")}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+
+  return (
+    <section aria-labelledby="manager-trust-heading" className="rounded-panel border border-border bg-card p-4 shadow-panel sm:p-5" data-trust-card={parts.length + 1}>
+      <h2 id="manager-trust-heading" className="font-display text-title font-normal text-vip-ink">Manager trust</h2>
+      <p className="mt-1 text-sm text-muted-foreground">What your AI managers may do on their own, and the record it rests on.</p>
+      <div className="mt-3 divide-y divide-border">
+        <div className="pb-3" data-trust-part="record">{record}</div>
+        {parts.map((part, i) => <div key={i} className="py-3 last:pb-0" data-trust-part="">{part}</div>)}
+      </div>
+    </section>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/admin/command-center/autonomy-accuracy-card.tsx merged here (its one importer); this file is the survivor.
+// THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
+
+/**
+ * The Command Center governance glance: autonomy is EARNED by measured
+ * prediction accuracy, not toggled. Shows the compact read (earned / supervised
+ * / held) with a link to the full per-domain report on Manager Trust. Additive —
+ * an honest "still learning" state until any domain has a verdict.
+ *
+ * Wave 159 round QZ, lane FA: the counts are KINDS OF WORK (accuracy-gate domains), not managers — the reviewer read
+ * "2 supervised" beside a "Managers on duty" list and took the two for one roster. Each count now names what it counts.
+ */
+function AutonomyAccuracyCard({ summary }: { summary: AutonomyAccuracySummary }) {
+  const { earned, supervised, gathering, held, heldCounted, holdWindowDays, hasSignal } = summary
+  // WHAT `held` COUNTS (wave 159 round QZ, lane UH). It read "0 sends held for review in the last 30 days" beside two drafts
+  // held for review right now — two true numbers under one name. `held` is the accuracy gate's ledger
+  // (lib/managers/accuracy-gate.ts recordAccuracyGateHold → self_heal_events, flow accuracy_gate_hold): an AUTOMATIC send — an
+  // explicitly autonomous posture, no person's approval — that the accuracy check stopped and handed to a person. The words now
+  // say that; the drafts waiting for a decision stay counted once, on the decision rail. An unreadable ledger says so (fail
+  // closed) instead of printing the summarizer's 0.
+  const lastDays = pluralize(holdWindowDays, "day")
+  /** The words after the count (counted), or the whole sentence (not counted). */
+  const heldWords = `${held === 1 ? "automatic send" : "automatic sends"} held back by the accuracy check in the last ${lastDays}`
+  const heldUnavailable = `Automatic sends held back by the accuracy check in the last ${lastDays} could not be counted`
+  const heldMark = heldCounted ? String(held) : "unavailable"
+
+  // A PART OF THE ONE "Manager trust" CARD (wave 159 round QZ pass 9b, lane WF — trust-meter.tsx renders it as a part): no border,
+  // background or padding of its own; its heading, counts, words and link are unchanged.
+  return (
+    <div data-autonomy-accuracy="">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-emerald-600" />
+          <h3 className="text-sm font-semibold">Autonomy is earned</h3>
+        </div>
+        {/* A TOUCH-SIZED LINK (wave 159 round QZ pass 9f, lane WH — the review, team lead at 390: a small "Manager Trust →"). The
+            same destination and words; a 44px target and the page's link style and focus ring. */}
+        <Link href="/dashboard/admin/manager-trust" className="inline-flex min-h-touch items-center text-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+          Manager Trust →
+        </Link>
+      </div>
+
+      {/* WHAT THE COUNTS COVER (wave 159 round QZ pass 9i, lane WK — the review, office broker and team lead: "2 kinds of work a
+          person approves" inside a one-office / one-team view, beside one newsletter in scope). The accuracy gate is measured for
+          the whole brokerage (page.tsx: loadAccuracyGateReport(brokerageId) — per kind of work, with no office or team column), so
+          the counts say so in every view; true for the owner as well, and never read as this view's own. */}
+      {hasSignal ? (
+        <div className="mt-3 flex flex-wrap gap-4 text-sm" data-accuracy-scope="brokerage">
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="h-4 w-4 text-emerald-600" />
+            <span className="font-semibold">{earned}</span>
+            <span className="text-muted-foreground">{earned === 1 ? "kind of work runs on its own" : "kinds of work run on their own"} across the brokerage</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <Gauge className="h-4 w-4 text-amber-600" />
+            <span className="font-semibold">{supervised}</span>
+            <span className="text-muted-foreground">{supervised === 1 ? "kind of work a person approves" : "kinds of work a person approves"} across the brokerage</span>
+          </span>
+          {gathering > 0 && (
+            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+              <span className="font-semibold">{gathering}</span>
+              <span>still being measured</span>
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1.5" data-accuracy-held={heldMark}>
+            <PauseCircle className={`h-4 w-4 ${heldCounted && held > 0 ? "text-red-600" : "text-muted-foreground"}`} />
+            {heldCounted ? <span className="font-semibold">{held}</span> : null}
+            <span className="text-muted-foreground">{heldCounted ? heldWords : heldUnavailable}</span>
+          </span>
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-muted-foreground" data-accuracy-held={heldMark}>
+          Still learning — no domain has enough prediction history yet to earn autonomous action.
+          {heldCounted ? (held > 0 ? ` ${held} ${heldWords}.` : "") : ` ${heldUnavailable}.`}
+        </p>
+      )}
+    </div>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/admin/command-center/allocation-card.tsx merged here (its one importer); this file is the survivor.
+/**
+ * RESOURCE ALLOCATION card (wave 106, lane 106A) — the ONE Command Center surface for the allocation
+ * recommender (lib/kernel/resource-allocation.ts). "Not automatically at first. Recommendation mode
+ * first." (owner): it lists the OPEN recommendations (lead assignment / marketing budget) awaiting a
+ * human and links to the Manager Trust page where the improvement-proposals panel decides them. Read
+ * only; the page gates the render to the tenant-admin roster (isAdminOrBroker) — agents never see it.
+ */
+
+const KIND_LABEL: Record<AllocationBoard["latest"][number]["kind"], string> = {
+  lead_assignment: "Lead assignment",
+  marketing_allocation: "Marketing budget",
+}
+
+function AllocationCard({ board }: { board: AllocationBoard }) {
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex flex-wrap items-center justify-between gap-x-3 text-base">
+          <span className="flex items-center gap-2"><Scale className="h-4 w-4" /> Resource allocation — recommendation mode</span>
+          <Link href="/dashboard/admin/manager-trust" className="inline-flex min-h-touch items-center text-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">Decide on Manager Trust →</Link>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        {board.degraded ? (
+          // Wave 147 (lane 147H): `degraded` = improvement_proposals absent; m709 is APPLIED LIVE, so this is the fallback
+          // for a database missing the store — said as such (it read "not available yet").
+          <p className="text-muted-foreground">The proposal store is missing from this database, so recommendations are not being recorded — platform staff apply migration m709 to restore it.</p>
+        ) : board.open === 0 ? (
+          <p className="text-muted-foreground">No open recommendations. The chain runs on every routed lead and records only a held lead or a pick that differs from your rules.</p>
+        ) : (
+          <>
+            <p>
+              <span className="font-semibold">{board.open}</span> awaiting a decision ·{" "}
+              {board.byKind.lead_assignment} lead assignment · {board.byKind.marketing_allocation} marketing budget
+            </p>
+            <ul className="space-y-1">
+              {board.latest.map((r) => (
+                <li key={r.id} className="rounded border bg-muted/20 px-2 py-1">
+                  <span className="text-xs uppercase text-muted-foreground">{KIND_LABEL[r.kind]} · {plainLabel(STATUS_LABEL, r.status)}</span>
+                  <div>{r.summary || r.subjectKey}</div>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {/* THE MARKETING DOOR — a budget question, answered as a proposal (never spent here). */}
+        {/* Wraps at 360 (lane FA: the Recommend button ran past the card's edge). */}
+        <form action={recommendMarketingAllocationFormAction} className="flex flex-wrap items-center gap-2 pt-1">
+          <label htmlFor="allocation-budget" className="text-xs text-muted-foreground">Recommend a split for $</label>
+          <input id="allocation-budget" name="budgetUsd" type="number" min={1} step={50} defaultValue={2000} className="h-8 w-28 rounded border bg-background px-2 text-sm" />
+          <button type="submit" className="h-8 rounded border px-3 text-xs hover:bg-muted">Recommend</button>
+        </form>
+        <p className="text-xs text-muted-foreground">Nothing here is applied until a person approves it. To let it act on its own, approve a resource-allocation policy change on Manager Trust.</p>
+      </CardContent>
+    </Card>
+  )
+}
+
 
 export const metadata = {
   title:       "Command Center",

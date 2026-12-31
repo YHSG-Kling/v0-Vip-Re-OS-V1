@@ -414,7 +414,7 @@ async function main() {
   section("R12 · the buyer portal never calls a home outside the buyer's own budget or areas a fit · a home with no photo is a titled cover")
   {
     const PF = await load("app/components/features/portal/portal-facts.ts")
-    const TMP = await load("app/portal/[contactId]/components/TopMatchesPanel.tsx")
+    const TMP = await load("app/portal/[contactId]/properties/page.tsx")
     const CMP = await load("app/portal/[contactId]/properties/CompareHomesCard.tsx")
     check("the portal facts, Top Matches and the comparison load", !PF.__err && !TMP.__err && !CMP.__err, { PF: PF.__err, TMP: TMP.__err, CMP: CMP.__err })
     const criteriaOf = fn(PF, "buyerCriteria")

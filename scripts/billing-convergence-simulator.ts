@@ -435,7 +435,7 @@ async function main() {
     phrase.test(blankComments("<p>Platform-covered — never billed</p>", { jsx: true })) && phrase.test(blankComments('const s = "platform-covered AI"', { jsx: true })))
   check("negative control: a comment-only mention is NOT counted", !phrase.test(blankComments("{/* platform-covered ledger term */}\n// platform-covered\nconst x = 1", { jsx: true })))
   check("the five named sites now say 'included in your subscription' / 'never counted as your spend'",
-    /included in your subscription and never counted as your spend/.test(src("app/leads/[leadId]/page.tsx")) && /Included in your subscription — never counted as your spend/.test(src("app/dashboard/campaigns/competitive/brand-listening-card.tsx")) &&
+    /included in your subscription and never counted as your spend/.test(src("app/leads/[leadId]/page.tsx")) && /Included in your subscription — never counted as your spend/.test(src("app/dashboard/campaigns/competitive/page.tsx")) &&
     /included in your subscription and never counted as your spend/.test(src("app/dashboard/admin/import/page.tsx")) && /AI included in your subscription \(never counted as your spend\)/.test(src("app/dashboard/financials/brokerage/page.tsx")))
 
   report()

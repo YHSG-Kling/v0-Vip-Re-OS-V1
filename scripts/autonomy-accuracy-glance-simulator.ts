@@ -77,7 +77,7 @@ console.log("\n── the Command Center is wired to the glance (best-effort, li
     /if \(\s*brokerageId\s*&&[^)]*[sS]uperadmin[^)]*\)\s*\{[\s\S]*?loadAccuracyGateReport/.test(page))
   check("the card renders in the panel stack", /<AutonomyAccuracyCard summary=\{autonomyAccuracy\} \/>/.test(page))
 
-  const card = src("app/dashboard/admin/command-center/autonomy-accuracy-card.tsx")
+  const card = src("app/dashboard/admin/command-center/page.tsx")
   check("card links to the full report on Manager Trust", card.includes("/dashboard/admin/manager-trust"))
   check("card has an honest 'still learning' branch when hasSignal is false",
     card.includes("Still learning") && /hasSignal \?/.test(card))

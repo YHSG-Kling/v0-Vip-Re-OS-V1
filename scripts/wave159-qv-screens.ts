@@ -50,7 +50,7 @@ const BY_SPEC: Record<string, string> = {
   "next/cache": "export function revalidatePath(){} export function revalidateTag(){}",
   "swr": `export default function useSWR() { return { data: ${S}.badge, error: undefined, isLoading: false, isValidating: false, mutate() {} } }; export const mutate = () => {}; export function useSWRConfig() { return { mutate() {} } }`,
   "@/lib/auth/useAuth": `export function useAuth() { return ${S}.auth }; export default useAuth`,
-  "@/app/components/command-palette": nothing("CommandPalette"),
+  "@/app/components/layout/app-shell": nothing("CommandPalette"),
   "@/app/components/features/agent-assistant/voice-assistant-overlay": nothing("VoiceAssistantOverlay"),
   "@/app/components/notifications/notification-bell": `export function NotificationBell() { const R = ${S}.React; return R.createElement('span', { className: 'inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground', 'aria-label': 'Notifications (placeholder)' }, '•') }`,
   "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.mem }`,

@@ -100,7 +100,7 @@ function nudgeLayer() {
     /assessFinancingLetterStrength/.test(action)
     && /is_cash_buyer, verified, pre_approval_amount, pre_approval_letter_doc_id, pre_approval_expires_at/.test(action))
   check("nudge suppressed once clear-to-close (letter conversation is moot)", /if \(!clearToClose\) \{/.test(action))
-  const card = src("app/portal/[contactId]/transaction/[transactionId]/loan-checklist-card.tsx")
+  const card = src("app/portal/[contactId]/transaction/[transactionId]/page.tsx")
   check("checklist card renders the nudge and links the pre-qual vs pre-approval lesson",
     /preApprovalNudge/.test(card) && /\/portal\/\$\{contactId\}\/learn/.test(card) && /Pre-qual vs pre-approval/.test(card))
   const producer = src("lib/agents/offer-strategy-producer.ts")

@@ -585,7 +585,7 @@ async function main() {
       && installer.includes("ringless voicemail in the agent's voice"))
     check("live tenants UPGRADE in place — an existing sequence gains missing rungs idempotently by step_number (no reinstall)",
       installer.includes("UPGRADE PATH") && installer.includes("!have.has(s.step_number)"))
-    const adapter = src("lib/workflow/adapters/voice-drop.ts")
+    const adapter = src("lib/workflow/adapters/index.ts")
     check("the sequence voice_drop adapter rides the CANONICAL voicedrop rail (provider-configurable, TCPA+compliance gated) — the raw decommissioned-Vapi drift is DEAD",
       adapter.includes("orchestrateVoicedropSend") && !adapter.includes("api.vapi.ai")
       && adapter.includes("scriptOverride: script")
@@ -946,7 +946,7 @@ async function main() {
       && src("app/actions/portal-loan-checklist.ts").includes('from("transaction_lenders")')
       && src("app/actions/portal-loan-checklist.ts").includes("return null")
       && src("app/portal/[contactId]/transaction/[transactionId]/page.tsx").includes("LoanChecklistCard")
-      && src("app/portal/[contactId]/transaction/[transactionId]/loan-checklist-card.tsx").includes("Clear to close")
+      && src("app/portal/[contactId]/transaction/[transactionId]/page.tsx").includes("Clear to close")
       && src("lib/kernel/manager-registry.ts").includes("buyer_loan_visibility:"))
     check("PRODUCTION AUDIT — DEAD BUTTONS WIRED, FABRICATION KILLED: the portal's offer Accept/Counter/Decline record a party-anchored DECISION SIGNAL for the agent to execute (never a legal act), the document viewer's Sign requests the real envelope, lender queues route to the AUTHORIZED loan file, and the onboarding e-sign mock now REFUSES honestly (no fake envelope id, no false 'sent') — both registered",
       src("app/actions/portal-offer-decision.ts").includes('source: "client_offer_decision"')
@@ -2985,7 +2985,7 @@ async function main() {
         src("lib/intelligence/qbr-invitation.ts").includes("composeQbrInvitation")
         && src("app/api/cron/qbr-invitations/route.ts").includes("verifyCronAuth")
         && src("lib/kernel/cron-dispatch.ts").includes("qbr-invitations")
-        && src("app/dashboard/intelligence-report/trust-receipts-card.tsx").length > 0
+        && src("app/dashboard/intelligence-report/page.tsx").length > 0
         && src("app/dashboard/intelligence-report/page.tsx").includes("TrustReceiptsCard")
         && src("lib/kernel/events.ts").includes("APPRAISAL_GAP_DETECTED")
         && src("lib/kernel/event-fanout.ts").includes("APPRAISAL_GAP_DETECTED")

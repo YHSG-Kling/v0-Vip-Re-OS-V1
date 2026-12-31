@@ -199,7 +199,7 @@ const ag = await load("app/actions/agents.ts")
 const cap = await load("lib/lead-assignment/capacity-pick.ts")
 const la = await load("app/actions/leads.ts")
 const radar = await load("app/dashboard/agent/components/agent-operating-radar.tsx")
-const hot = await load("app/dashboard/agent/components/agent-hot-leads-panel.tsx")
+const hot = await load("app/dashboard/agent/page.tsx")
 const sup = await load("lib/kernel/compliance/check-suppression.ts")
 const gates = await load("lib/voice/outbound-call-gates.ts")
 check("the doors load: the survivor converter, the lead-desk action, the agent stats action, the capacity read, the lead desk counts, the radar, the hot panel, the suppression gate, the pre-dial gates",
@@ -880,7 +880,7 @@ section("QZ09 · supplement — agent-facing labels say contacts (comment-stripp
   const agentFiles = [
     "app/dashboard/agent/components/agent-operating-radar.tsx",
     "app/dashboard/agent/components/agent-command-strip.tsx",
-    "app/dashboard/agent/components/agent-hot-leads-panel.tsx",
+    "app/dashboard/agent/page.tsx",
   ]
   const leadKpi = /New Leads Today|leads showing strong intent|Hot Leads Now/
   const hits = agentFiles.filter((f) => leadKpi.test(stripComments(raw(f))))

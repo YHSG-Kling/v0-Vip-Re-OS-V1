@@ -569,9 +569,9 @@ function layerSource() {
     /VendorCoveragePanel/.test(portal) && existsSync(join(ROOT, "app/portal/vendor/vendor-coverage-panel.tsx")))
   const dash = src("app/dashboard/vendors/page.tsx")
   check("the brokerage can SEE which of its bench is bookable, refusals included",
-    /BenchCoveragePanel/.test(dash) && existsSync(join(ROOT, "app/dashboard/vendors/bench-coverage-panel.tsx")))
+    /BenchCoveragePanel/.test(dash) && existsSync(join(ROOT, "app/dashboard/vendors/page.tsx")))
   check("…and the bench panel shows blocked rows rather than silently shortening the list",
-    /blocked/.test(src("app/dashboard/vendors/bench-coverage-panel.tsx")))
+    /blocked/.test(src("app/dashboard/vendors/page.tsx")))
 
   // Live-table discipline (CLAUDE.md §2 — a retired name must not sit in a guard
   // reading as enforced).

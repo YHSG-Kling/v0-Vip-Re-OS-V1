@@ -222,7 +222,7 @@ async function main() {
     check("POSITIVE CONTROL: the old-line finder sees the base commit's line", OLD.test(`{k.searchVolume != null && <span>{k.searchVolume.toLocaleString()} searches</span>}`))
     const mi = code("app/actions/marketing-intelligence.ts")
     check("getTrendingKeywords classifies each row by its SOURCE before it is shown (searchVolume = vol.searchCount)", /"intent_category, related_keywords, zip_code, source"/.test(mi) && /displaySearchVolume\(row\.source, row\.search_volume_monthly\)/.test(mi) && /searchVolume: vol\.searchCount/.test(mi) && !/searchVolume: row\.search_volume_monthly/.test(mi))
-    const card = code("app/dashboard/marketing/seo/components/search-demand-card.tsx")
+    const card = code("app/dashboard/marketing/seo/page.tsx")
     check("the demand card says 'searches' only for a searches_per_month unit; a relative index reads '(relative)'", /e\.unit === "relative_index_0_100"\) return `interest \$\{e\.value\}\/100 \(relative\)`/.test(card) && (card.match(/monthly searches/g) ?? []).length === 1 && /e\.unit === "searches_per_month"\) return `\$\{e\.value\.toLocaleString\(\)\} est\. monthly searches`/.test(card))
   }
 

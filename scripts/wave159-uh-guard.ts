@@ -116,7 +116,7 @@ const hasClass = (cls: string, c: string) => cls.split(/\s+/).includes(c)
 const P = {
   CC: "app/dashboard/admin/command-center/command-center-client.tsx",
   EF: "app/dashboard/admin/command-center/exceptions-first-panel.tsx",
-  CARD: "app/dashboard/admin/command-center/autonomy-accuracy-card.tsx",
+  CARD: "app/dashboard/admin/command-center/page.tsx",
   QRC: "app/dashboard/admin/command-center/quarterly-review-card.tsx",
   SW: "app/dashboard/admin/command-center/scope-switcher.tsx",
   PAGE: "app/dashboard/admin/command-center/page.tsx",

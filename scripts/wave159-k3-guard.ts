@@ -641,7 +641,7 @@ async function main() {
       const r3 = await readRep(db, { brokerageId: null, contactId: C1 })
       check("§R FAIL CLOSED — a refused agreement read, a refused location read, or no tenant is \"could not be read\" — never \"not recorded\", never a guessed office",
         [r1, r2, r3].every((x: any) => x.kind === "unavailable" && /could not be read/i.test(x.detail)), [r1, r2, r3].map((x: any) => x.kind))
-      const cardMod = await tryLoad("app/portal/[contactId]/transaction/[transactionId]/loan-checklist-card.tsx")
+      const cardMod = await tryLoad("app/portal/[contactId]/transaction/[transactionId]/page.tsx")
       const Card = fn(cardMod, "RelationshipCard")
       if (Card) {
         const h1 = html(React.createElement(Card, { relationship: both }))

@@ -89,7 +89,7 @@ const DISPOSITIONS: Record<string, Disposition> = {
   "lib/kernel/self-optimization.ts#DEADLINE_REMINDER_DEFAULT_HOURS": { kind: "staff_internal", owner: "deal_coordinator", reason: "a deadline reminder to STAFF; self-optimization tunes it from outcomes" },
   "lib/kernel/self-optimization.ts#DEADLINE_REMINDER_STEP_HOURS": { kind: "staff_internal", owner: "deal_coordinator", reason: "the tuner's step size for the staff deadline reminder" },
   "lib/kernel/signature-chase.ts#NUDGE_HOURS": { kind: "obligation", owner: "deal_coordinator", reason: "chasing a signature the transaction requires — a contractual obligation, never a marketing touch" },
-  "lib/kernel/urgent-sla.ts#URGENT_NUDGE_MAX_HOURS": { kind: "staff_internal", owner: "operations", reason: "an SLA nudge to staff" },
+  "lib/kernel/reverse-prospecting.ts#URGENT_NUDGE_MAX_HOURS": { kind: "staff_internal", owner: "operations", reason: "an SLA nudge to staff" },
   "lib/vendors/w9-vocab.ts#W9_REMINDER_PERIOD_DAYS": { kind: "obligation", owner: "finance_manager", reason: "a vendor's W-9 — a tax-document obligation to a vendor" },
   "lib/onboarding/subscriber-stall.ts#NUDGE_AFTER_DAYS": { kind: "staff_internal", owner: "platform onboarding", reason: "a platform subscriber's onboarding nudge (the platform funnel, not a tenant contact)" },
   "lib/communications/vendor-follow-up-cadence.ts#RE_REMIND_WITHIN_DAYS": { kind: "staff_internal", owner: "vendor_coordinator", reason: "a vendor task re-remind (vendors are tenant suppliers, not served persons)" },

@@ -19,13 +19,236 @@ import { usePathname } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import type { BadgeCounts, NavigationConfig, NavItem } from '@/app/types/navigation'
 import type { UserContext } from '@/app/types/roles'
-import { GlobalSearch } from './global-search'
 import { UserMenu } from './user-menu'
 import { NotificationBell } from '@/app/components/notifications/notification-bell' // TOMBSTONE (wave 156): the three-line re-export shim app/components/layout/notification-bell.tsx is DELETED — this was its only importer; survivor: app/components/notifications/notification-bell.tsx (the bell, popover and read tracking)
 import { Menu, Inbox, Sparkles, FileText, Search, CircleHelp, CheckSquare, ChevronRight, MoreHorizontal } from 'lucide-react'
 import { useShell, shellTip } from './shell-context'
-import { FloatingVoiceFAB } from './floating-voice-fab'
 import { navScopeChip, shellPageContext, type NavScope } from '@/app/config/navigation-config'
+import { useState } from "react"
+import { searchWorkspaceRecords } from "@/app/actions/global-search"
+import type { ScopedRecordSearch } from "@/lib/search/scoped-record-search"
+import { Mic, MicOff } from "lucide-react"
+import { getVoiceAssistantAccess } from "@/app/actions/voice-access"
+
+// TOMBSTONE: app/components/layout/floating-voice-fab.tsx merged here (its one importer); this file is the survivor.
+/**
+ * <FloatingVoiceFAB> — global mic button on every staff page.
+ *
+ * Vision: "drives their entire day with voice". Tap from anywhere; the
+ * assistant opens in voice mode with the current page's context (contactId /
+ * listingId / transactionId derived from the URL) pre-injected so commands
+ * like "send Sarah the new listing" work without naming Sarah.
+ *
+ * Tap behavior (Track B):
+ *   - Short tap: opens the ElevenLabs Conversational AI voice overlay
+ *     (real-time turn-taking, agent's cloned voice, kernel-validated tools).
+ *   - Long press (>500ms): opens the typed-chat AI Copilot panel for noisy
+ *     environments where voice isn't practical.
+ *
+ * Hidden on portal routes (contacts have their own DID widget).
+ *
+ * WAVE 159 ROUND QZ (lane SE): THE MIC LIVES IN THE HEADER AT EVERY WIDTH. Below lg it floated in the launcher dock (slot 1,
+ * above the bottom navigation) and, wherever a page was scrolled, sat on its cards — the round-QZ screen review found it over
+ * the right edge of the outside-listing card on Shopping at 390, after earlier rounds had found it over "Owner", "Edit" and the
+ * coaching chips. From lg it had already moved into the header beside the assistant's button for that reason; the header has
+ * room for it at 360 too, so the same button serves every width. TOMBSTONE: the floating branch (`placement="floating"`, the
+ * dock's slot 1, the keyboard-up dimming) is gone — survivor: the header button below, mounted once by header.tsx.
+ */
+
+const LONG_PRESS_MS = 500
+
+function FloatingVoiceFAB() {
+  const {
+    voiceOverlayOpen, setVoiceOverlayOpen,
+    setAiAssistantOpen,
+  } = useShell()
+  const pathname = usePathname()
+
+  // VOICE ACCESS POLICY (owner): principal/agent-scoped by default, expandable
+  // to staff roles by the principal (Settings → Voice Assistant Access), and
+  // platform staff always. The mic renders only for allowed users — honest
+  // visibility; the /api/agent-assistant/session route re-enforces the same
+  // policy server-side.
+  const [voiceAllowed, setVoiceAllowed] = useState<boolean | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    getVoiceAssistantAccess()
+      .then((r) => { if (!cancelled) setVoiceAllowed(r.allowed) })
+      .catch(() => { if (!cancelled) setVoiceAllowed(false) })
+    return () => { cancelled = true }
+  }, [])
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const longPressFiredRef = useRef(false)
+
+  // Hide on portal routes (those have a DID widget instead) + auth pages
+  const hidden =
+    pathname.startsWith("/portal") ||
+    pathname.startsWith("/login") ||
+    pathname.startsWith("/auth") ||
+    pathname.startsWith("/signup") ||
+    pathname.startsWith("/p/") ||                 // public agent profile
+    pathname.startsWith("/home-value") ||         // public home-value page
+    pathname.startsWith("/forms") ||              // public forms
+    pathname.startsWith("/lm/") ||                // lead magnet landing pages
+    pathname.startsWith("/listings/") ||          // public listing pages
+    pathname.startsWith("/listing/")
+
+  if (hidden) return null
+  if (voiceAllowed !== true) return null
+
+  function startPress() {
+    longPressFiredRef.current = false
+    longPressTimerRef.current = setTimeout(() => {
+      longPressFiredRef.current = true
+      // Long press → typed AI Copilot panel
+      setAiAssistantOpen(true)
+    }, LONG_PRESS_MS)
+  }
+
+  function endPress() {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+    if (!longPressFiredRef.current) {
+      // Short tap → ElevenLabs Conv-AI voice overlay (Track B primary)
+      setVoiceOverlayOpen(!voiceOverlayOpen)
+    }
+  }
+
+  function cancelPress() {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+  }
+
+  // The header bar's mic, at every width: tap to talk, long-press to type, an icon button beside the assistant's. A keyboard's
+  // Enter / Space fires no pointer events, so its click (detail 0) is the tap. It names itself on hover and on keyboard focus
+  // like every icon control in the bar (shellTip; the native title it carried is gone, or a pointer would read the name twice).
+  const name = voiceOverlayOpen ? "Voice assistant active" : "Tap to talk; long-press to type"
+  return (
+    <button
+      type="button"
+      onPointerDown={startPress}
+      onPointerUp={endPress}
+      onPointerLeave={cancelPress}
+      onPointerCancel={cancelPress}
+      onClick={(e) => { if (e.detail === 0) setVoiceOverlayOpen(!voiceOverlayOpen) }}
+      aria-label={name}
+      aria-pressed={voiceOverlayOpen}
+      data-tip={name}
+      data-voice-launcher="header"
+      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md select-none touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${shellTip()} ${
+        voiceOverlayOpen ? "bg-red-600 text-white hover:bg-red-700" : "text-foreground hover:bg-muted"}`}
+    >
+      {voiceOverlayOpen ? <Mic className="h-5 w-5" aria-hidden="true" /> : <MicOff className="h-5 w-5" aria-hidden="true" />}
+    </button>
+  )
+}
+
+
+// TOMBSTONE: app/components/layout/global-search.tsx merged here (its one importer); this file is the survivor.
+// Wave 149Z (lane 149E Outside-lane 1): this box used to be an inert <Input> — "Search contacts, listings, leads…" with no
+// handler. Wave 149Z made it the trigger for the ⌘K command palette (pages and actions) and labelled it honestly.
+//
+// WAVE 150 (lane 150QTV — owner ruling R6, 2026-11-06: "Global search finds contacts, listings AND leads — scoped strictly to what
+// the signed-in user may see"): the box now searches RECORDS — contacts, listings and leads — through
+// app/actions/global-search.ts searchWorkspaceRecords (session tenant + resolveViewerHierarchy office/team scope + assignment +
+// the lead-desk rule; an agent never sees the brokerage's raw lead pool). Pages and actions stay on the ⌘K palette
+// (app/components/command-palette.tsx), reached from the last row of the results and by ⌘K itself — still one palette, and one
+// record search. Every state says what it is: typing, searching, an error in words, "No … yet" per kind, and the reach.
+//
+// WAVE 151 (lane 151B — directive §151B: "global search must include scoped Transactions and Contacts without making the
+// acquisition Lead queue visible to agents"): TRANSACTIONS join the four kinds, scoped by the same action (the books readers
+// and the TC tenant-wide, a team lead their team's deals, an agent their own). Leads stay last and stay the lead desk's —
+// an agent sees only a lead assigned to them, never the raw pool; the kinds are rendered from the action's result only.
+
+function openCommandPalette() {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: true, bubbles: true }))
+}
+
+const KINDS = [
+  { key: 'contacts', title: 'Contacts', empty: 'No contacts match yet' },
+  { key: 'listings', title: 'Listings', empty: 'No listings match yet' },
+  { key: 'transactions', title: 'Transactions', empty: 'No transactions match yet' },
+  { key: 'leads', title: 'Leads', empty: 'No leads match yet' },
+] as const
+
+function GlobalSearch() {
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<ScopedRecordSearch | null>(null)
+  const seq = useRef(0)
+
+  useEffect(() => {
+    const term = query.trim()
+    if (term.length < 2) { setResult(null); setBusy(false); return }
+    const mine = ++seq.current
+    setBusy(true)
+    const timer = setTimeout(() => {
+      searchWorkspaceRecords(term)
+        .then((r) => { if (mine === seq.current) setResult(r) })
+        .catch(() => { if (mine === seq.current) setResult({ ok: false, error: 'Search is unavailable right now — please try again.' }) })
+        .finally(() => { if (mine === seq.current) setBusy(false) })
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [query])
+
+  return (
+    <div className="relative w-full" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false) }}>
+      {/* The box is 176px wide from 768px to 1279px, which cut the old placeholder to "Search contacts, listi" (wave 159 round
+          QZ review): the placeholder is now short enough to fit, and the label says in full what the box searches. */}
+      <label htmlFor="global-record-search" className="sr-only">Search contacts, listings, leads and transactions you can see</label>
+      <Search className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 text-gray-500" aria-hidden />
+      <input
+        id="global-record-search"
+        type="search"
+        role="combobox"
+        aria-expanded={open && query.trim().length >= 2}
+        aria-controls="global-record-search-results"
+        aria-autocomplete="list"
+        value={query}
+        onChange={(e) => { setQuery(e.target.value); setOpen(true) }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}
+        placeholder="Search records…"
+        title="Search contacts, listings, leads and transactions you can see"
+        className="h-9 w-full rounded-md border border-gray-200 bg-gray-100 pl-8 pr-2 text-sm text-gray-900 placeholder:text-gray-600 xl:pr-10"
+      />
+      {/* The ⌘K hint waits for the wider box (from 1280px): at 768 it took the room the placeholder needed and the box read
+          "Search record" (wave 159 round QZ, lane FR-A). The palette's own button and the help popover still say ⌘K. */}
+      <span className="pointer-events-none absolute right-2 top-2.5 hidden text-xs text-gray-600 xl:inline" aria-hidden>⌘K</span>
+      {open && query.trim().length >= 2 && (
+        <div id="global-record-search-results" role="listbox" aria-busy={busy}
+          className="absolute z-50 mt-1 max-h-96 w-full overflow-y-auto rounded-md border border-gray-200 bg-white p-2 text-sm shadow-lg">
+          {busy && !result && <p className="px-2 py-1 text-gray-700">Searching…</p>}
+          {result && !result.ok && <p role="alert" className="px-2 py-1 text-red-700">{result.error}</p>}
+          {result && result.ok && KINDS.map((k) => (
+            <div key={k.key} className="mb-2">
+              <p className="px-2 text-xs font-semibold uppercase tracking-wide text-gray-700">{k.title}</p>
+              {result[k.key].length === 0
+                ? <p className="px-2 py-1 text-gray-700">{k.empty} <span className="text-gray-600">({result.reach[k.key]})</span></p>
+                : result[k.key].map((hit) => (
+                  <Link key={hit.id} href={hit.href} role="option" aria-selected={false} onClick={() => setOpen(false)}
+                    className="block rounded px-2 py-1 text-gray-900 hover:bg-gray-100 focus:bg-gray-100 focus:outline-none">
+                    <span className="font-medium">{hit.label}</span>
+                    {hit.detail && <span className="ml-2 text-gray-700">{hit.detail}</span>}
+                  </Link>
+                ))}
+            </div>
+          ))}
+          <button type="button" onClick={() => { setOpen(false); openCommandPalette() }}
+            className="mt-1 w-full rounded px-2 py-1 text-left text-gray-800 hover:bg-gray-100">
+            Looking for a page or an action? Open the command palette (⌘K)
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 
 interface HeaderProps {
   navigation: NavigationConfig

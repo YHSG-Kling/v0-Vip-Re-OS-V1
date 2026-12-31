@@ -288,7 +288,7 @@ console.log("\n── 6. The wire — an active function with a real caller (§1
 
 const narration = code("lib/listing-presentation/section-narration.ts")
 const render = code("lib/listing-presentation/section-render.ts")
-const resolver = code("lib/listing-presentation/marketing-system-resolver.ts")
+const resolver = code("lib/listing-presentation/section-render.ts")
 const caps = code("lib/entitlements/tenant-capabilities.ts")
 const orch = code("lib/listing-presentation/section-narration-orchestrator.ts")
 

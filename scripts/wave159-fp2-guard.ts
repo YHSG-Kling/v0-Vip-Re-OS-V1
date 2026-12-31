@@ -653,7 +653,7 @@ async function main() {
     }
     // Props as the census builds them (scripts/rendered-empty-states-guard.ts placeholderFor): arrays [], a required string its own
     // name, an optional string undefined, a `| null` type null, a capitalised type {}, `any` undefined.
-    await judged("E1", "app/dashboard/admin/command-center/manager-activity-feed.tsx", "ManagerActivityFeed", { activity: [], handled: null },
+    await judged("E1", "app/dashboard/admin/command-center/command-center-client.tsx", "ManagerActivityFeed", { activity: [], handled: null },
       (t) => /count of what ran is unavailable/.test(t), "and still says the count is unavailable")()
     await judged("E2", "app/dashboard/admin/learning-modules/approvals/approvals-client.tsx", "ApprovalsClient", { initialRows: [], recentDecisions: [] },
       (t) => /waiting for review/.test(t), "through the shared empty state")()

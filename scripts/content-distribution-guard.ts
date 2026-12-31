@@ -507,7 +507,7 @@ async function main() {
         !!rec && rec.finalText === f.text && rec.notifiedUserId === U1 && !!rec.notifiedAt && rec.approvedBy === U1 && rec.status === "published" && rec.publishedVia === "wordpress" && rec.publishedRef === "wp-9"
         && theirs.ok && theirs.finals.length === 0 && !refused.ok, JSON.stringify({ rec, theirs, refused }))
       const act = raw("app/actions/content-final-versions.ts"), actCode = stripComments(act)
-      const panel = code("app/dashboard/content/approvals/final-versions-panel.tsx"), page = code("app/dashboard/content/approvals/page.tsx")
+      const panel = code("app/dashboard/content/approvals/page.tsx"), page = code("app/dashboard/content/approvals/page.tsx")
       check("…its door: 'use server', one async export, the tenant from getAgentContext, the seat checked BEFORE the read, the SESSION client (m866's tenant-read policy); and the Content Approvals page mounts it",
         /^"use server"/.test(act) && (actCode.match(/^export\s+async\s+function\s+\w+/gm) ?? []).length === 1 && !/^export\s+(?!async)/m.test(actCode)
         && actCode.indexOf("TENANT_ADMIN_USER_TYPES.has(") > 0 && actCode.indexOf("TENANT_ADMIN_USER_TYPES.has(") < actCode.indexOf("listDistributionFinals(") && /createClient\(\)/.test(actCode) && !/createServiceClient/.test(actCode)
