@@ -1,0 +1,1 @@
+S=/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad; cd $S/wave159/successor/kw-logs/render4; sed -n 8,30p build.mjs; sed -n 5,30p entry.tsx | cut -c1-400; cat shoot.mjs

@@ -1,0 +1,1 @@
+cd /tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/ads; sed -n 800,1000p lib/ads/ad-manager.ts; sed -n 1587,1588p lib/kernel/manager-registry.ts | cut -c800-3000
