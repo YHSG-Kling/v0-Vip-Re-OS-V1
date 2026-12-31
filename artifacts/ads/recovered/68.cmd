@@ -1,0 +1,1 @@
+cat /tmp/claude-0/s/693151051605/scratchpad/keep/notes/REBUILD-COMMON.md; echo ----; ls /tmp/claude-0/s/693151051605/scratchpad/keep /tmp/claude-0/s/693151051605/scratchpad/keep/notes /tmp/claude-0/s/693151051605/scratchpad 2>&1

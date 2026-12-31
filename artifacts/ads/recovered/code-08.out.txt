@@ -1,0 +1,88 @@
+export const OVERSPEND_TOLERANCE = 0.1
+
+export interface BudgetOverrun { campaignId: string; name: string | null; spend: number; budget: number; ratio: number }
+
+/** Pure: spend vs daily_budget × window. Null when within tolerance or the campaign has no budget.
+ * @proofSeam exported so scripts/exceptions-first-guard.ts asserts the overrun rule directly. */
+export function detectBudgetOverrun(c: { campaignId: string; name: string | null; dailyBudget: number; spend: number }, windowDays = SPEND_WINDOW_DAYS): BudgetOverrun | null {
+  const budget = c.dailyBudget * windowDays
+  if (!(budget > 0) || !(c.spend > budget * (1 + OVERSPEND_TOLERANCE))) return null
+  return { campaignId: c.campaignId, name: c.name, spend: c.spend, budget, ratio: c.spend / budget }
+}
+
+/** Live campaigns (optionally one team's) whose latest reported spend overruns the budget pace.
+ *  A refused read returns ok:false — never "no overspend".
+ *  `opts.now` is the caller's clock (exceptions-first passes its own): a campaign whose newest reading is older than
+ *  AD_READING_STALE_AFTER_MS at that instant is NOT judged — a live budget call never acts on a stale reading (wave 159 round
+ *  QZ, lane YE, OI-P10-7) — and the blind spot names how many were left unjudged. */
+export async function loadCampaignOverruns(
+  brokerageId: string,
+  opts: { teamId?: string | null; now?: Date } = {},
+  client?: ReturnType<typeof createServiceClient>,
+): Promise<{ ok: true; overruns: BudgetOverrun[]; blindSpot: string | null } | { ok: false; error: string }> {
+  const supabase = client ?? createServiceClient()
+  const now = opts.now ?? new Date()
+  let q = supabase.from("ad_campaigns").select("id, campaign_name, daily_budget")
+    .eq("brokerage_id", brokerageId).in("status", ["live", "launching"]).gt("daily_budget", 0).limit(200)
+  if (opts.teamId) q = q.eq("team_id", opts.teamId)
+  const { data: camps, error } = await q
+  if (error) return { ok: false, error: `ad_campaigns: ${error.message}` }
+  const live = (camps ?? []) as Array<{ id: string; campaign_name: string | null; daily_budget: number | null }>
+  if (live.length === 0) return { ok: true, overruns: [], blindSpot: null }
+  const READ_LIMIT = 1000
+  const { data: perf, error: perfErr } = await supabase.from("ad_performance").select("id, ad_campaign_id, spend, captured_at")
+    .eq("brokerage_id", brokerageId).in("ad_campaign_id", live.map((c) => c.id))
+    .order("captured_at", { ascending: false }).limit(READ_LIMIT)
+  if (perfErr) return { ok: false, error: `ad_performance: ${perfErr.message}` }
+  // TOMBSTONE (wave 159 round QZ, lane XG, §1.1): a first-row-seen Map kept each campaign's latest spend here — a second spelling
+  // of the one ad_performance reduction. Survivor: lib/kernel/ads.ts newestAdReadingPerCampaign (same rule, plus a deterministic
+  // tie-break at an equal captured_at).
+  const rows = (perf ?? []) as Array<{ id: string; ad_campaign_id: string; spend: number | null; captured_at: string | null }>
+  const { newestAdReadingPerCampaign, AD_READING_STALE_AFTER_MS } = await import("@/lib/kernel/ads")
+  const newest = newestAdReadingPerCampaign(rows, { now, staleAfterMs: AD_READING_STALE_AFTER_MS })
+  const latest = newest.byCampaign
+  const overruns = live.flatMap((c) => {
+    const reading = latest.get(String(c.id))
+    if (!reading || newest.stale.has(String(c.id))) return []
+    const o = detectBudgetOverrun({ campaignId: c.id, name: c.campaign_name, dailyBudget: Number(c.daily_budget ?? 0), spend: Number(reading.spend ?? 0) })
+    return o ? [o] : []
+  })
+  const unread = live.filter((c) => !latest.has(String(c.id))).length
+  // The bound is SAID: a live campaign whose newest reading fell past it is not one with "no reading yet".
+  const cut = rows.length >= READ_LIMIT
+  const stale = live.filter((c) => newest.stale.has(String(c.id))).length
+  return { ok: true, overruns, blindSpot: `spend window as each connector reports it (Meta last_${SPEND_WINDOW_DAYS}d)${unread ? ` · ${unread} live campaign${unread === 1 ? "" : "s"} ${cut ? `with no reading among the newest ${READ_LIMIT.toLocaleString("en-US")} read` : "with no performance reading yet"}` : ""}${stale ? ` · ${stale} live campaign${stale === 1 ? "" : "s"} not judged: not updated in the last ${AD_READING_STALE_AFTER_MS / 3_600_000} hours` : ""}` }
+}
+
+// ── Proposer — reads performance, proposes into the Command Center ──────────
+
+export interface ProposeAdsResult {
+  scanned: number
+  proposed: number
+lib/notifications/notify-helpers.ts:828:      const { dispatchEmail } = await import("@/lib/providers/dispatch")
+lib/notifications/notify-helpers.ts:829:      const sendResult = await dispatchEmail({
+approval-authority.ts
+approval-pending.ts
+approval-queue-aggregator.ts
+approval-sla.ts
+approval-sources.ts
+approval-tiers.ts
+exception-center.ts
+exceptions-first.ts
+notification-center.ts
+notification-engine.ts
+notification-rules.ts
+app/api/cron/approval-push/route.ts
+283: * type 'system') OR when ITS OWN BROKERAGE names it as its AI ISA (brokerages.ai_isa_system_user_id). A machine acts only through
+294:  // brokerages.ai_isa_system_user_id is UNIQUE, so at most one tenant names a seat; it is read whoever names it and honoured only
+298:    svc.from("brokerages").select("id").eq("ai_isa_system_user_id", userId).limit(5),
+358:/** N25 (lane AU): which of these seats THEIR OWN brokerage names as its AI ISA (brokerages.ai_isa_system_user_id) — the roster-wide
+366:    const { data, error } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", brokerageId).in("ai_isa_system_user_id", all.slice(i, i + 150))
+368:    for (const r of (data ?? []) as Array<{ ai_isa_system_user_id?: string | null }>) if (r.ai_isa_system_user_id) ids.add(r.ai_isa_system_user_id)
+664:    svc.from("brokerages").select("plan_tier, ai_isa_system_user_id").eq("id", input.brokerageId).maybeSingle(),
+671:  const isa = (plan as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id ?? null
+1910:  /** The tenant's AI ISA identity (brokerages.ai_isa_system_user_id) — a MACHINE actor, never a person who decides. */
+1958:  const { data: brk, error: bErr } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", brokerageId).maybeSingle()
+lib/ai/ai-error.ts:63:// ONE AI-off sentence (CLAUDE.md §6): built by aiOffNotice below, never a second phrasing. The earlier text said "right now",
+lib/ai/ai-error.ts:65:export const AI_PLANNING_OFF = aiOffNotice("AI planning")
+lib/ai/ai-error.ts:77:export function aiOffNotice(feature: string, opts: { brokerageName?: string | null; viewerIsTenantAdmin?: boolean; plural?: boolean } = {}): string {
