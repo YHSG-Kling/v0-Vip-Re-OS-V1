@@ -482,6 +482,19 @@ async function claimAction(ctx: ActionContext, opts?: { client?: LedgerClient })
   }
 }
 
+/** WAVE 160 TZC: a claim still 'proposed' past its lease belongs to a process that died. It is closed as a DEFERRAL, so the
+ *  next claim re-takes it through the guarded re-claim above. One atomic update, conditional on status and age: a live claim
+ *  is untouched, and of two takers only one then wins the re-claim. */
+export async function releaseStaleClaim(idempotencyKey: string, leaseMs: number, opts?: { client?: LedgerClient }): Promise<void> {
+  const svc = opts?.client ?? createServiceClient()
+  const now = Date.now()
+  const { error } = await svc.from("agent_action_ledger")
+    .update({ status: "skipped", outcome: "deferred", updated_at: new Date(now).toISOString() })
+    .eq("idempotency_key", idempotencyKey).eq("status", "proposed").lt("updated_at", new Date(now - leaseMs).toISOString())
+    .select("id")
+  if (error) console.error(`[action-ledger] stale claim on ${idempotencyKey} not released: ${error.message}`)
+}
+
 /** The 23505 loser: re-read the WINNER and decide from its status. */
 async function rereadWinner(svc: LedgerClient, key: string): Promise<ClaimResult> {
   const { data: winner, error } = await svc.from("agent_action_ledger").select(ENTRY_COLS).eq("idempotency_key", key).maybeSingle()

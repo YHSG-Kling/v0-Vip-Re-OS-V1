@@ -1,7 +1,7 @@
 import { fromZonedTime } from "date-fns-tz"
 // The state→zone table is loaded where it is used: its module is server-only, and a static import crashed every script that
 // loads this file through offer-bridge (test:parties-notify).
-import { SPLIT_STATE_ZONES } from "./split-state-zones"
+import { zonesForState } from "@/lib/compliance-rules/law-rule-registry"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { CRITICAL_MILESTONES } from "./transaction-stages"
@@ -277,12 +277,12 @@ async function ensureTransactionDeadlines(
 
   const existingCalTypes = new Set((existingCalEvents ?? []).map((e: any) => e.event_type))
 
-  // The deadline's 5pm is the PROPERTY's: its state through the one state→zone table. No county→zone table exists, so a
-  // state with more than one zone takes the zone where 5pm arrives FIRST (a deadline may be early, never late), and the
-  // row says why. An unknown state says so — it is never assumed to be Eastern.
+  // The deadline's 5pm is the PROPERTY's: its state and ZIP through the one zone reader (zonesForState — by county in a split
+  // state; TOMBSTONE: ./split-state-zones.ts, survivor lib/compliance-rules/law-rule-registry.ts zonesForState). Where the county
+  // is not known it takes the zone where 5pm arrives FIRST (a deadline may be early, never late), and the row says why. An unknown state says so — it is never assumed to be Eastern.
   const { data: txn, error: txnError } = await supabase
     .from("transactions")
-    .select("property_state")
+    .select("property_state, property_zip")
     .eq("id", transactionId)
     .eq("brokerage_id", brokerageId)
     .maybeSingle()
@@ -300,10 +300,11 @@ async function ensureTransactionDeadlines(
       const day = new Date(contractTerms[d.milestone] as string).toISOString().slice(0, 10)
       // End of business (5pm) where the property is; with no known state, 17:00 UTC labelled as such. Judged per day:
       // which zone comes first can change with daylight saving (Arizona).
-      const split = SPLIT_STATE_ZONES[state]
+      const zones = stateZone ? zonesForState(state, stateZone, txn?.property_zip) : []
+      const split = zones.length > 1 ? zones : null
       const zone = split
         ? [...split].sort((a, b) => fromZonedTime(`${day}T17:00:00`, a).getTime() - fromZonedTime(`${day}T17:00:00`, b).getTime())[0]
-        : stateZone
+        : zones[0] ?? null
       const date = fromZonedTime(`${day}T17:00:00`, zone ?? "UTC")
       const basis = split ? `earliest zone in ${state}; county not on file` : zone ? null : "state unknown"
       return {

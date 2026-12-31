@@ -89,6 +89,7 @@ const LEDGER_STUB = [
   "export async function ledgerSessionAction(_c, run){ globalThis.__R.ledger++; return run() }",
   "export async function withActionLedger(_c, run){ globalThis.__R.ledger++; return run() }",
   "export async function ledgerToolCall(_c, run){ return run() }",
+  "export async function releaseStaleClaim(){}", // FIXTURE MOVED (wave 160 TZC): dispatch.ts imports the claim-lease release
   "export function governanceRecord(){ return {} }; export async function recordNonAction(){ return null }; export function decisionRefFromRow(){ return null }",
   "export function isAiIsaSystemSource(s){ return typeof s === 'string' && s.startsWith('ai_isa') }",
   "export function settleDispatchResult(){ return { status: 'executed', outcome: 'ok' } }; export function replayDispatchResult(){ return { success: false } }",
