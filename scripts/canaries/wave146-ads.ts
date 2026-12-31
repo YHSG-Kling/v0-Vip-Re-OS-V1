@@ -86,7 +86,7 @@ export async function run() {
     const reg = await quiet(async () => landedModule<Record<string, any>>("../../lib/ads/connectors/registry.ts"))
     const connectors = typeof reg?.getConnector === "function" ? ["groundtruth", "stackadapt"].filter((p) => { try { return !!reg.getConnector(p) } catch { return false } }) : []
     const DEMOGRAPHIC = /["']?\b(genders?|ages?|age_range|age_min|age_max|incomes?|household_income|ethnicit\w*|religion|marital\w*)\b["']?\s*:/
-    const demoIn = ["lib/providers/groundtruth-ads.ts", "lib/providers/stackadapt-ads.ts", "lib/ads/connectors/groundtruth.ts", "lib/ads/connectors/stackadapt.ts"].filter((f) => DEMOGRAPHIC.test(strippedRepo(f) ?? ""))
+    const demoIn = ["lib/providers/groundtruth-ads.ts", "lib/providers/stackadapt-ads.ts", "lib/ads/connectors/registry.ts", "lib/ads/connectors/registry.ts"].filter((f) => DEMOGRAPHIC.test(strippedRepo(f) ?? ""))
     const demoControl = DEMOGRAPHIC.test("const targeting = { genders: [1, 2], geo: x }") && !DEMOGRAPHIC.test("const targeting = { geo: { zip: z } }")
     // No credential → no call: the launch with a resolver answering not_connected records ZERO transport calls.
     const camp = memSupabase({ ad_campaigns: [{ id: "camp-gt", brokerage_id: B, platform: "groundtruth", status: "staged", campaign_name: "TV spot", daily_budget: 50, targeting_config: { geo: { zips: ["32801"] } } }, { id: "camp-sa", brokerage_id: B, platform: "stackadapt", status: "staged", campaign_name: "TV spot", daily_budget: 50, targeting_config: { geo: { zips: ["32801"] } } }] }, { uuidIds: true })

@@ -16,7 +16,7 @@
  */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { renderTemplateText } from "../lib/kernel/portal-template-render"
+import { renderTemplateText } from "../lib/kernel/event-fanout"
 
 const ROOT = process.cwd()
 const eventsSrc  = readFileSync(join(ROOT, "lib/kernel/events.ts"), "utf8")

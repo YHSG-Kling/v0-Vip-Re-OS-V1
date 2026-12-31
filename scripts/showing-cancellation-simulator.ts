@@ -6,7 +6,7 @@
  * Proves the Shopping Agent's deterministic floor copy is warm, them-first, name-safe, portal-driving,
  * and offers BOTH a reschedule AND a pivot to similar homes (never pushy, never scary). Pure: no I/O.
  */
-import { buildCancellationFollowup, CANCELLATION_LOOKBACK_DAYS } from "../lib/ai-isa/showing-cancellation-copy"
+import { buildCancellationFollowup, CANCELLATION_LOOKBACK_DAYS } from "../lib/ai-isa/showing-cancellation-followup"
 
 let pass = 0, fail = 0
 const fails: string[] = []

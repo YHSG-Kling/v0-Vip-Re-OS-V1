@@ -991,7 +991,7 @@ async function sections4to7(c: Ctx): Promise<void> {
       "lib/ai-isa/listing-appointment.ts": { baseline: 1, why: "SEARCH_HORIZON_DAYS — how far ahead to look for an open appointment slot, not a gap between touches" },
       "lib/ai-isa/meeting-followthrough.ts": { baseline: 2, why: "HORIZON_MIN/MAX_DAYS — bounds that reject a nonsense follow-up date PARSED from the meeting; the person's own date is the schedule" },
       "lib/ai-isa/meeting-recap.ts": { baseline: 1, why: "MEETING_EVENT_LINK_WINDOW_HOURS — the tolerance for matching a call to a calendar event, not a schedule" },
-      "lib/ai-isa/showing-cancellation-copy.ts": { baseline: 1, why: "CANCELLATION_LOOKBACK_DAYS — a recency bound on a trigger event (a cancellation older than this is stale), not a gap between touches (STILL OPEN: candidate for the policy)" },
+      "lib/ai-isa/showing-cancellation-followup.ts": { baseline: 1, why: "CANCELLATION_LOOKBACK_DAYS — a recency bound on a trigger event (a cancellation older than this is stale), not a gap between touches (STILL OPEN: candidate for the policy)" },
       "lib/reputation/review-request-delay.ts": { baseline: 4, why: "DEFAULT_DELAY_DAYS is the DEFAULT of the existing tenant-editable review delay column (brokerage_settings.review_request_delay_days — the survivor); LOOKBACK / MIN_AGE / MISSED_RUN_GRACE are the engine's catch-up bounds" },
       "lib/fatigue/fatigue-calculator.ts": { baseline: 3, why: "MEASUREMENT windows of the fatigue SCORE (touches in the last 7d / 14d, missed appointments in 90d) — what is counted, not when to send" },
       "lib/content-intel/performance-aggregator.ts": { baseline: 1, why: "the 30d REPORTING window of content performance" },
@@ -1006,7 +1006,7 @@ async function sections4to7(c: Ctx): Promise<void> {
       // a title may call breaking; it schedules nothing and no touch is timed from it. The domain sum is +1 for this wave.
       "lib/content-intel/topic-intake.ts": { baseline: 2, why: "FIRST_PARTY_WINDOW_DAYS — how far back consented first-party statements are counted toward the privacy floor (moved here from search-demand.ts, which re-exports it); BREAKING_MAX_AGE_MS — the two-day age past which a source may not be called 'breaking' (wave 155, lane 155H). Both are data freshness of the evidence behind a topic, not a follow-up timetable" },
       "lib/sphere/lifetime-touch-arbitration.ts": { baseline: 1, why: "NEXT_DAILY_PASS_HOURS — the period of the daily cron that re-decides a held anniversary / birthday touch when the arbiter named no wait; a re-evaluation of the SAME decision on the scheduler's own period, not a gap between touches (wave 154, lane 154H; census row 86)" },
-      "lib/sphere/lifetime-touchpoint-reaper-policy.ts": { baseline: 1, why: "STALE_TOUCHPOINT_GRACE_DAYS — a MAINTENANCE threshold on a row nobody delivered (asserted by name below)" },
+      "lib/sphere/lifetime-touchpoint-reaper.ts": { baseline: 1, why: "STALE_TOUCHPOINT_GRACE_DAYS — a MAINTENANCE threshold on a row nobody delivered (asserted by name below)" },
     }
     const others = ["lib/ai-isa/next-best-touch.ts", "lib/ai-isa/lead-nurture.ts", "lib/ai-isa/adaptive-reengagement.ts", "lib/ai-isa/speed-to-lead-policy.ts", "lib/ai-isa/stale-contact-detector.ts", "lib/ai-isa/saved-home-nudge.ts", "lib/ai-isa/ghost-escalation.ts", "lib/sphere/lifetime-touchpoint-reaper.ts"]
     let denominator = 0
@@ -1030,7 +1030,7 @@ async function sections4to7(c: Ctx): Promise<void> {
     check(`DOMAIN SWEEP positive control: the walker sees the domains (${swept.length} files, including this wave's new modules) and the finder sees a literal in a known ratcheted file`,
       swept.length > 50 && swept.includes("lib/ai-isa/followup-policy.ts") && swept.includes("lib/reputation/review-ask.ts") && swept.includes("lib/content-intel/market-leadership.ts") && count(src("lib/fatigue/fatigue-calculator.ts")) > 0)
     check(`DOMAIN SWEEP: no file under ${DOMAINS.join(" · ")} carries a timing literal that is neither CONVERTED nor RATCHETed with a stated reason — unlisted: ${unlisted.join(", ") || "none"}`, unlisted.length === 0)
-    check("the reaper's grace window (3 days past a moment's date) is a MAINTENANCE threshold on a row nobody delivered, not a follow-up timetable: it is a named exported constant, not an inline literal", /export const STALE_TOUCHPOINT_GRACE_DAYS = 3/.test(src("lib/sphere/lifetime-touchpoint-reaper-policy.ts")))
+    check("the reaper's grace window (3 days past a moment's date) is a MAINTENANCE threshold on a row nobody delivered, not a follow-up timetable: it is a named exported constant, not an inline literal", /export const STALE_TOUCHPOINT_GRACE_DAYS = 3/.test(src("lib/sphere/lifetime-touchpoint-reaper.ts")))
   }
 }
 

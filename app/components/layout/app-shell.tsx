@@ -7,21 +7,237 @@ import { useAuth } from '@/lib/auth/useAuth'
 import { logUserActivity } from '@/app/actions/workflows'
 import { Sidebar, usePageLinkPaths } from './sidebar'
 import { Header } from './header'
-import { MobileBottomNav } from './mobile-bottom-nav'
 import { getNavigationForRole, resolvePrimaryRole, scopeNavigation, withoutRefusedCommandCenter, OFFICE_ACCESS_HREF, type NavScope } from '@/app/config/navigation-config'
 import { classifyProxyPath, isVisitorPagePath } from '@/app/constants/auth'
 import { Loader2, X } from 'lucide-react'
 import { PageContextAssistant } from '@/app/components/shared/page-context-assistant'
-import { CommandPalette } from '@/app/components/command-palette'
 import { ShellProvider, useShell } from './shell-context'
 import { UnifiedInboxSlideOut } from './unified-inbox-slideout'
 import { ImpersonationBanner } from './impersonation-banner'
-import { TosReacceptanceBanner } from './tos-reacceptance-banner'
 // (the floating mic's import stood here — it is the header's now: header.tsx mounts FloatingVoiceFAB; see the overlay block)
 import { VoiceAssistantOverlay } from '@/app/components/features/agent-assistant/voice-assistant-overlay'
 import type { BadgeCounts } from '@/app/types/navigation'
 import type { NavigationConfig } from '@/app/types/navigation'
 import type { UserContext } from '@/app/types/roles'
+import { useTransition } from "react"
+import { ShieldAlert } from "lucide-react"
+import { checkCurrentUserTosStatusAction, acceptCurrentTosAsCurrentUserAction } from "@/app/actions/public/tos-acceptance"
+import Link from "next/link"
+import { cn } from "@/lib/utils"
+import type { NavItem } from "@/app/types/navigation"
+import * as Icons from "lucide-react"
+import { useMemo } from "react"
+import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/app/components/ui/command"
+import { visiblePaletteItems } from "@/app/components/command-palette-items"
+import type { LucideIcon } from "lucide-react"
+import { LayoutGrid, Users, Home, FileText, Video, MessageCircle, TrendingUp, DollarSign, Settings, Sparkles, BookOpen, BarChart3, Share2, GraduationCap, CalendarDays, Shield, UserPlus, Activity, Mic, PenLine, Mail, Phone, Send, FileEdit, Image as ImageIcon, Megaphone, Newspaper, Calendar, Plus, Search, Gift, ClipboardCheck, AlertTriangle, Inbox as InboxIcon, Star, Flame, Target, Headphones, MapPin, Wand2 } from "lucide-react"
+
+// TOMBSTONE: app/components/command-palette.tsx merged here (its one importer); this file is the survivor.
+// The entry roster and the role-admission logic live in
+// app/components/command-palette-items.ts (pure, guard-driven). Entries are
+// filtered per user by the SAME navigation config that builds the sidebar —
+// getNavigationForRole — so the palette can never show a role a surface its
+// nav withholds. FAIL CLOSED: until the user's roles have loaded, the palette
+// lists nothing.
+
+/** lucide name → component, matching the icon-name vocabulary of the roster. */
+const ICONS: Record<string, LucideIcon> = {
+  LayoutGrid, Users, Home, FileText, Video, MessageCircle,
+  TrendingUp, DollarSign, Settings, Sparkles, BookOpen,
+  BarChart3, Share2, GraduationCap, CalendarDays, Shield,
+  UserPlus, Activity, Mic,
+  PenLine, Mail, Phone, Send, FileEdit, ImageIcon,
+  Megaphone, Newspaper, Calendar, Plus, Search, Gift,
+  ClipboardCheck, AlertTriangle, Inbox: InboxIcon,
+  Star, Flame, Target, Headphones, MapPin, Wand2,
+}
+
+export function CommandPalette() {
+  const [open, setOpen] = useState(false)
+  const router = useRouter()
+  const { userContext } = useAuth()
+
+  // NO fallback role here (unlike app-shell's crash guard): a user whose roles
+  // have not resolved sees an empty palette, not the agent's (§4 fail closed).
+  const roles = userContext?.roles
+  const items = useMemo(() => visiblePaletteItems(roles), [roles])
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+        e.preventDefault()
+        setOpen(prev => !prev)
+      }
+    }
+    document.addEventListener("keydown", down)
+    return () => document.removeEventListener("keydown", down)
+  }, [])
+
+  const handleSelect = (href: string) => {
+    setOpen(false)
+    router.push(href)
+  }
+
+  // Preserve insertion order — the role's own Quick Actions lead, then the
+  // Nav / Admin / Settings groups, then the action groups (Create / Find /
+  // Today / Pipeline / CDA / Content / Send / Operations).
+  const groups = Array.from(new Set(items.map(i => i.group)))
+
+  return (
+    <CommandDialog open={open} onOpenChange={setOpen} title="Command Palette" description="Navigate the app or run an action">
+      <CommandInput placeholder="Search pages and actions — try 'draft offer', 'hot leads', 'compose newsletter'..." />
+      <CommandList className="max-h-[60vh]">
+        <CommandEmpty>No results found.</CommandEmpty>
+        {groups.map((group, gi) => (
+          <div key={group}>
+            {gi > 0 && <CommandSeparator />}
+            <CommandGroup heading={group}>
+              {items.filter(i => i.group === group).map(item => {
+                const Icon = ICONS[item.icon] ?? Sparkles
+                return (
+                  <CommandItem
+                    // Composite key so identical hrefs across groups don't collide
+                    key={`${item.group}::${item.label}::${item.href}`}
+                    // The label is the searchable value so "draft offer" matches
+                    value={`${item.label} ${item.group}`}
+                    onSelect={() => handleSelect(item.href)}
+                    className="gap-2"
+                  >
+                    <Icon className="h-4 w-4 text-muted-foreground" />
+                    {item.label}
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+          </div>
+        ))}
+      </CommandList>
+    </CommandDialog>
+  )
+}
+
+
+// TOMBSTONE: app/components/layout/mobile-bottom-nav.tsx merged here (its one importer); this file is the survivor.
+interface MobileBottomNavProps {
+  items: NavItem[]
+}
+
+export function MobileBottomNav({ items }: MobileBottomNavProps) {
+  const pathname = usePathname()
+
+  const getIcon = (iconName?: string) => {
+    if (!iconName) return null
+    const IconComponent = (Icons as any)[iconName]
+    return IconComponent ? <IconComponent className="w-5 h-5" aria-hidden="true" /> : null
+  }
+
+  // Lane 90D (test:rendered-empty-states): no items rendered an 80px white bar
+  // over the page content with nothing in it.
+  if (items.length === 0) return null
+
+  const activeId = items.find((i) => i.href && pathname === i.href)?.id ?? null
+  return (
+    // pb-[env(safe-area-inset-bottom)] — keep tap targets above the iOS home
+    // indicator when installed as a PWA (root viewport uses viewport-fit=cover).
+    // data-mobile-bottom-nav — read by app/globals.css (the launcher dock): below lg the floating launchers sit ABOVE this
+    // bar (its height + a gap) instead of on its "More" tab (wave 159 round QZ, lane FC).
+    <nav aria-label="Mobile" data-mobile-bottom-nav="" className="flex items-center justify-around gap-1 min-h-20 bg-card px-2 pb-[env(safe-area-inset-bottom)]">
+      {items.map((item) => {
+        if (!item.href) return null
+        // ONE active tab. Two bars (compliance, coordinator) give "Dashboard" and "More" the same href, and matching every
+        // tab on its href lit both at once (wave 159 round QZ, integrator, from lane TC's cross-lane note): the first tab
+        // whose href is this page is the active one.
+        const isActive = item.id === activeId
+        return (
+          <Link
+            key={item.id}
+            href={item.href}
+            aria-current={isActive ? 'page' : undefined}
+            className={cn(
+              'flex min-h-touch flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {getIcon(item.icon)}
+            <span className="text-xs font-medium">{item.label}</span>
+          </Link>
+        )
+      })}
+    </nav>
+  )
+}
+
+
+// TOMBSTONE: app/components/layout/tos-reacceptance-banner.tsx merged here (its one importer); this file is the survivor.
+// Persistent "terms have changed, please re-accept" banner — the re-prompt gate
+// for platform_tos_acceptances (readerless-write-census: tos_version/email were
+// written at signup and nothing ever checked them again against a later version
+// bump). Same slot/pattern as ImpersonationBanner. Silent for a user who has
+// already accepted the current version, or who isn't signed in.
+// Wave 159 (lane 159L resumed): it also names each legal document whose version changed since this person's receipt, linked to
+// the exact version, with its draft label while counsel has not approved it — and a refused acknowledgment is said, not swallowed.
+
+type ChangedDocument = { title: string; href: string; versionLabel: string; binding: boolean }
+
+export function TosReacceptanceBanner() {
+  const [needsAcceptance, setNeedsAcceptance] = useState(false)
+  const [currentVersion, setCurrentVersion] = useState('')
+  const [documents, setDocuments] = useState<ChangedDocument[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [pending, startTransition] = useTransition()
+
+  async function refresh() {
+    try {
+      const result = await checkCurrentUserTosStatusAction()
+      if (result.ok) {
+        setNeedsAcceptance(result.needsAcceptance)
+        setCurrentVersion(result.currentVersion)
+        setDocuments(result.documents ?? [])
+      }
+    } catch { /* signed out */ }
+  }
+
+  useEffect(() => { refresh() }, [])
+
+  if (!needsAcceptance) return null
+
+  const accept = () =>
+    startTransition(async () => {
+      const r = await acceptCurrentTosAsCurrentUserAction()
+      setError(r.ok ? null : r.error ?? 'Your acknowledgment was not recorded — please try again.')
+      await refresh()
+    })
+
+  return (
+    <div className="bg-amber-500 px-4 py-2 text-sm font-medium text-amber-950">
+      <div className="flex items-center gap-3">
+        <ShieldAlert className="h-4 w-4 shrink-0" />
+        <span className="flex-1">
+          Our Terms of Service have been updated{currentVersion ? ` (${currentVersion})` : ''}. Please review and re-accept to continue.
+        </span>
+        <button
+          onClick={accept}
+          disabled={pending}
+          className="inline-flex items-center gap-1 rounded bg-amber-950 px-2.5 py-1 text-xs font-semibold text-amber-50 hover:bg-amber-900 disabled:opacity-60"
+        >
+          {pending ? 'Accepting…' : 'I accept'}
+        </button>
+      </div>
+      {documents.length > 0 && (
+        <ul className="mt-1 ml-7 flex flex-wrap gap-x-4 gap-y-1 text-xs" data-legal-reprompt="changed-documents">
+          {documents.map((d) => (
+            <li key={d.href}>
+              <a href={d.href} target="_blank" rel="noreferrer" className="underline">{d.title}</a>
+              {' '}— version {d.versionLabel}{d.binding ? '' : ' (draft, not yet approved by licensed counsel)'}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p role="alert" className="mt-1 ml-7 text-xs font-semibold">{error}</p>}
+    </div>
+  )
+}
+
 
 const badgeFetcher = (url: string) => fetch(url).then((r) => r.json())
 

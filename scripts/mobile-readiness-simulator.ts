@@ -131,7 +131,7 @@ async function main() {
   check("shell passes navigation.mobileBottomNav to the component", /<MobileBottomNav items=\{navigation\.mobileBottomNav\}/.test(shell))
   check("bar is fixed to the bottom and hidden ≥ lg", /lg:hidden fixed bottom-0/.test(shell))
   check("main content padded so the bar never covers it", /pb-20 lg:pb-0/.test(shell))
-  const nav = read("app/components/layout/mobile-bottom-nav.tsx")
+  const nav = read("app/components/layout/app-shell.tsx")
   check("nav pads env(safe-area-inset-bottom)", /pb-\[env\(safe-area-inset-bottom\)\]/.test(nav))
 
   // ── [5] Every role has a bottom nav ───────────────────────────────────────

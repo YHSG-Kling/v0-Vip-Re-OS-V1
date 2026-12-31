@@ -495,7 +495,7 @@ async function sectionE() {
   check("ONE channel-purpose inference for email AND sms (no second spelling inside dispatchEmail)",
     /channelPurposeFor\(params\)/.test(emailFn) && !/systemSource\?\.includes\("campaign"\)/.test(emailFn))
   check("the marketing SMS senders declare it: campaign-sequence steps and open-house invitations pass channelPurpose \"campaign\"",
-    /channelPurpose:\s*"campaign"/.test(src("lib/workflow/adapters/sms.ts")) && /systemSource:\s*"open_house_invitation",[\s\S]{0,40}channelPurpose:\s*"campaign"/.test(src("lib/communications/send-invitation.ts")))
+    /channelPurpose:\s*"campaign"/.test(src("lib/workflow/adapters/index.ts")) && /systemSource:\s*"open_house_invitation",[\s\S]{0,40}channelPurpose:\s*"campaign"/.test(src("lib/communications/send-invitation.ts")))
   check("POSITIVE CONTROL: the refusing-set reader would see a set that forgot purpose_not_covered",
     !/"purpose_not_covered"/.test(/CAMPAIGN_SMS_REFUSING_BASES[^=]*=\s*new Set\(\[([^\]]*)\]\)/.exec(`const CAMPAIGN_SMS_REFUSING_BASES: ReadonlySet<string> = new Set(["withdrawn"])`)?.[1] ?? ""))
   check("m910 is stamped (lane stamp OR applied) and adds the unique per-contact token", /^-- (WRITTEN, NOT APPLIED \(wave 148, lane 148B\)|── APPLIED LIVE )/.test(m910) && /ADD COLUMN IF NOT EXISTS unsubscribe_token uuid NOT NULL DEFAULT gen_random_uuid\(\)/.test(m910) && /UNIQUE INDEX/.test(m910))

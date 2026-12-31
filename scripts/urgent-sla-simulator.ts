@@ -5,7 +5,7 @@
  * THE URGENT-NUDGE SLA — owner's rule: urgent, time-critical items get acted on within 6 HOURS,
  * never left a day. Pure: the breach boundary + the hours math. No I/O.
  */
-import { URGENT_NUDGE_MAX_HOURS, hoursSince, urgentSlaBreached } from "../lib/kernel/urgent-sla"
+import { URGENT_NUDGE_MAX_HOURS, hoursSince, urgentSlaBreached } from "../lib/kernel/reverse-prospecting"
 
 let pass = 0, fail = 0
 const fails: string[] = []

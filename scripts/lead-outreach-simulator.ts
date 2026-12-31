@@ -13,7 +13,7 @@
  *     (Fair Housing). The compliance gate still runs downstream.
  */
 import { pickLeadOutreachChannel } from "../lib/ai-isa/lead-channel-policy"
-import { buildFirstTouchEmail } from "../lib/ai-isa/first-touch-copy"
+import { buildFirstTouchEmail } from "../lib/ai-isa/email-generator"
 import type { GenerationalCohort } from "../lib/kernel/education"
 
 let pass = 0, fail = 0

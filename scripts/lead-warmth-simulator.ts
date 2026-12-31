@@ -9,7 +9,7 @@
  *
  * Run: npx tsx scripts/lead-warmth-simulator.ts   (npm run test:lead-warmth)
  */
-import { scoreLeadWarmth } from "../lib/intelligence/lead-warmth"
+import { scoreLeadWarmth } from "../lib/intelligence/lead-warmth-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

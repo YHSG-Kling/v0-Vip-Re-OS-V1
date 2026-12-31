@@ -6,7 +6,7 @@
  * the manager who OWNS that stage (Listing Concierge for offer/listing side, Deal Coordinator for
  * transaction docs). Offers/counters are auto-ingestable; transaction docs are confirm-first. Pure.
  */
-import { classifyDealDoc, routeForDocType } from "../lib/inbound-mail/deal-doc-router"
+import { classifyDealDoc, routeForDocType } from "../lib/inbound-mail/deal-doc-intake"
 
 let pass = 0, fail = 0
 const fails: string[] = []

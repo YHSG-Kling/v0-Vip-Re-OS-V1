@@ -203,7 +203,7 @@ async function main() {
   check("the test-call action is 'use server' with async exports only, gates BEFORE the service client, and FAILS CLOSED on readiness before any dial", /^"use server"/.test(src("app/actions/phone-test-call.ts")) && !/^export (?!async function)/m.test(ptc) && dial.indexOf('requireBrokerCtx("write")') < dial.indexOf("createServiceClient()") && dial.indexOf("if (!readiness.ready) return { ok: false, error: `REFUSED:") < dial.indexOf("placeOutboundAiCall(svc, {"))
   check("a refused phone-number read is a refusal of the test (never 'no numbers')", /the test is refused until the read succeeds/.test(ptc))
   const psc = stripped("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
-  check("the phone settings page mounts the test card beside the registration card", /<A2pRegistrationCard \/>[\s\S]{0,200}<PhoneTestCard \/>/.test(psc) && existsSync(join(root, "app/dashboard/admin/phone-settings/phone-test-card.tsx")))
+  check("the phone settings page mounts the test card beside the registration card", /<A2pRegistrationCard \/>[\s\S]{0,200}<PhoneTestCard \/>/.test(psc) && existsSync(join(root, "app/dashboard/admin/phone-settings/phone-settings-client.tsx")))
 
   console.log("\n[5 · registration]")
   const pkg = JSON.parse(src("package.json"))

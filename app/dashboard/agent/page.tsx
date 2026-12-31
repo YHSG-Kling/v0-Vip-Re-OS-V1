@@ -75,13 +75,202 @@ import { SmarterWidget } from "@/app/components/dashboard/smarter-widget/smarter
 import { SphereResonanceCard } from "@/app/components/heartbeat/sphere-resonance-card"
 import { WealthAdvisorCard } from "@/app/components/heartbeat/wealth-advisor-card"
 import { SmartQueue } from "@/app/components/heartbeat/smart-queue"
-import AgentInsightsWidget from "@/app/dashboard/agent/components/agent-insights-widget"
 import { AiInsightsFeedCard, type AiInsightRow } from "@/app/dashboard/agent/components/ai-insights-feed-card"
-import PresentationReadyBanner from "@/app/dashboard/agent/components/presentation-ready-banner"
 import { LearnThisWeekCard } from "@/app/components/learning/learn-this-week-card"
 import { NpsSurveyCard } from "./components/nps-survey-card"
 import { plainAiOffLine } from "@/lib/ai/ai-error"
 import { NegotiationCoPilotCard } from "@/app/components/negotiation/negotiation-copilot-card"
+import { Sparkles, Clock, MapPin, ChevronRight } from "lucide-react"
+import { loadUpcomingPresentations, type UpcomingPresentation } from "@/app/actions/presentations-list"
+import { SEVERITY_LABEL } from "@/app/components/layout/plain-label"
+import { TrendingUp, Target, Zap } from "lucide-react"
+import { loadMyAgentInsights } from "@/app/actions/agent-insights"
+import type { AgentInsights } from "@/lib/workflow/intelligence/agent-pattern-insights"
+
+// TOMBSTONE: app/dashboard/agent/components/agent-insights-widget.tsx merged here (its one importer); this file is the survivor.
+/**
+ * AgentInsightsWidget — surfaces AI coaching insights from the agent's
+ * deal history (lib/workflow/intelligence/agent-pattern-insights).
+ *
+ * Client component (the dashboard page is a client component, so we can't
+ * use an async server component directly). Loads insights via the
+ * loadMyAgentInsights() server action on mount.
+ *
+ * Renders nothing until insights resolve. Renders nothing if the agent has
+ * fewer than 5 deals (no patterns yet) — keeps the dashboard clean for
+ * brand-new agents.
+ *
+ * PURELY ADDITIVE — drop into any layout slot. No props.
+ */
+
+const SEVERITY_BADGE: Record<"tip" | "opportunity" | "warning", string> = {
+  tip:         "bg-blue-100 text-blue-700",
+  opportunity: "bg-emerald-100 text-emerald-700",
+  warning:     "bg-amber-100 text-amber-700",
+}
+
+const CATEGORY_ICON: Record<string, React.ElementType> = {
+  win_rate:    Target,
+  speed:       Zap,
+  pricing:     TrendingUp,
+  addenda:     TrendingUp,
+  negotiation: TrendingUp,
+  follow_up:   TrendingUp,
+}
+
+function AgentInsightsWidget() {
+  const [insights, setInsights] = useState<AgentInsights | null>(null)
+  const [loaded, setLoaded] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    loadMyAgentInsights()
+      .then(result => { if (!cancelled) setInsights(result) })
+      .catch(() => { /* silent — never break dashboard */ })
+      .finally(() => { if (!cancelled) setLoaded(true) })
+    return () => { cancelled = true }
+  }, [])
+
+  if (!loaded) return null
+  if (!insights || insights.dealsAnalyzed < 5 || insights.insights.length === 0) return null
+
+  return (
+    <Card className="border-violet-200 dark:border-violet-900 bg-gradient-to-br from-violet-50/40 to-transparent dark:from-violet-950/20">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Sparkles className="h-4 w-4 text-violet-600" />
+          AI Coaching Insights
+          <Badge variant="outline" className="ml-1 text-xs">{insights.dealsAnalyzed} deals</Badge>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {insights.summary && (
+          <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+            {insights.summary}
+          </p>
+        )}
+
+        <ul className="space-y-3">
+          {insights.insights.slice(0, 4).map((ins, i) => {
+            const Icon = CATEGORY_ICON[ins.category] ?? Sparkles
+            return (
+              <li key={i} className="flex items-start gap-3 rounded-md border bg-white dark:bg-slate-900 p-3">
+                <Icon className="h-4 w-4 text-violet-600 mt-0.5 shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <p className="text-sm font-medium">{ins.title}</p>
+                    <Badge variant="outline" className={`${SEVERITY_BADGE[ins.severity]} text-[10px] uppercase tracking-wider`}>
+                      {plainLabel(SEVERITY_LABEL, ins.severity)}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground mb-1.5">{ins.detail}</p>
+                  <p className="text-xs text-violet-700 dark:text-violet-400 italic">
+                    → {ins.recommendation}
+                  </p>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+
+        {insights.insights.length > 4 && (
+          <p className="text-xs text-muted-foreground text-center">
+            +{insights.insights.length - 4} more insights · view full coaching
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/agent/components/presentation-ready-banner.tsx merged here (its one importer); this file is the survivor.
+/**
+ * PresentationReadyBanner — surfaces listing presentations the daily cron
+ * (Sprint J auto-build) has prepared for the agent's upcoming appointments.
+ *
+ * Renders as a prominent card on the agent dashboard with a one-tap
+ * "Open Presentation" button that deep-links to /dashboard/listings/
+ * presentations/[id]. Auto-hides when no prepared presentations exist or
+ * all of them are for appointments more than 48 hours out.
+ *
+ * Loaded via a thin server-action wrapper so the dashboard (client component)
+ * can consume it without leaking service-role credentials.
+ *
+ * PURELY ADDITIVE — drop into any layout slot. Returns null when nothing
+ * relevant.
+ */
+
+function PresentationReadyBanner() {
+  const [presentations, setPresentations] = useState<UpcomingPresentation[]>([])
+  const [loaded, setLoaded] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    loadUpcomingPresentations()
+      .then(rows => { if (!cancelled) setPresentations(rows) })
+      .catch(() => { /* never break dashboard */ })
+      .finally(() => { if (!cancelled) setLoaded(true) })
+    return () => { cancelled = true }
+  }, [])
+
+  if (!loaded) return null
+  if (presentations.length === 0) return null
+
+  return (
+    <Card className="border-emerald-300 dark:border-emerald-800 bg-gradient-to-br from-emerald-50/40 to-transparent dark:from-emerald-950/20">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Sparkles className="h-4 w-4 text-emerald-600" />
+          Listing presentations ready
+          <Badge variant="outline" className="ml-1 text-xs">{presentations.length}</Badge>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2.5">
+        {presentations.slice(0, 3).map(pres => {
+          const apptAt = pres.appointmentAt ? new Date(pres.appointmentAt) : null
+          const hoursUntil = apptAt ? Math.round((apptAt.getTime() - Date.now()) / 3_600_000) : null
+          return (
+            <div key={pres.id} className="flex items-start justify-between gap-3 rounded-md border bg-white dark:bg-slate-900 p-3">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 text-sm font-medium">
+                  <MapPin className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                  <span className="truncate">{pres.propertyAddress ?? "Property"}</span>
+                </div>
+                {apptAt && (
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-1">
+                    <Clock className="h-3 w-3" />
+                    {apptAt.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                    {hoursUntil != null && hoursUntil >= 0 && hoursUntil < 48 && (
+                      <Badge variant="outline" className="ml-1 text-[10px]">
+                        in {hoursUntil < 1 ? "<1h" : `${hoursUntil}h`}
+                      </Badge>
+                    )}
+                  </div>
+                )}
+                <p className="text-xs text-muted-foreground mt-1">
+                  Value range: ${Math.round(pres.cmaLow / 1000)}K – ${Math.round(pres.cmaHigh / 1000)}K
+                </p>
+              </div>
+              <Button asChild size="sm" className="shrink-0 gap-1">
+                <Link href={`/dashboard/listings/presentations/${pres.id}`}>
+                  Open <ChevronRight className="h-3.5 w-3.5" />
+                </Link>
+              </Button>
+            </div>
+          )
+        })}
+
+        {presentations.length > 3 && (
+          <p className="text-xs text-center text-muted-foreground pt-1">
+            +{presentations.length - 3} more upcoming presentation{presentations.length - 3 === 1 ? "" : "s"}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 
 // WAVE 159 (159K1, COPY-AUDIT): a deal milestone in words — the stored key (transaction_milestones.milestone_name) is never
 // shown. A name the map does not know reads as a sentence; a missing one falls through to the description.

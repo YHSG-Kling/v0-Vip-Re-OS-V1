@@ -172,7 +172,7 @@ async function main() {
     [
       "app/dashboard/campaigns/ads/ads-dashboard-client.tsx",
       "lib/wizard-staging/content-staging.ts",
-      "lib/workflow/adapters/ad-campaign.ts",
+      "lib/workflow/adapters/index.ts",
     ].every((p) => new RegExp(`${EXCLUDED_AUDIENCE_IDS_KEY}|EXCLUDED_AUDIENCE_IDS_KEY`).test(code(p))))
   check("the ads dashboard gives an operator a CONTROL for it (declared in the product, not in Meta's UI)",
     /excludedAudienceIds/.test(code("app/dashboard/campaigns/ads/ads-dashboard-client.tsx"))

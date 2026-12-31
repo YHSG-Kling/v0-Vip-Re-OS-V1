@@ -11,7 +11,7 @@
  * transaction, aged past grace → the reaper escalates a HIGH-priority notification to the agent →
  * idempotent re-run adds nothing → an accepted offer WITH a transaction escalates nothing → clean up.
  */
-import { classifyStrandedOffer, STRANDED_OFFER_GRACE_HOURS } from "../lib/transactions/stranded-offer-policy"
+import { classifyStrandedOffer, STRANDED_OFFER_GRACE_HOURS } from "../lib/transactions/stranded-offer-reaper"
 
 let passed = 0, failed = 0
 const failures: string[] = []

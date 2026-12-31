@@ -84,7 +84,7 @@ async function main() {
   G.__W158KJ.React = React
   const nav = await load("app/config/navigation-config.ts")
   const { Sidebar } = await load("app/components/layout/sidebar.tsx")
-  const { MobileBottomNav } = await load("app/components/layout/mobile-bottom-nav.tsx")
+  const { MobileBottomNav } = await load("app/components/layout/app-shell.tsx")
   const { TodaysFocusCard } = await load("app/components/shell/todays-focus-card.tsx")
   const { SurfaceState } = await load("app/components/shared/role-gate-notice.tsx")
   const h = React.createElement
