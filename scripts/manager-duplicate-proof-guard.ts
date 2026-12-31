@@ -120,15 +120,15 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
       guards_rerun: RERUN,
     } }] },
   completeMilestone: { verdict: "retired", retiredTwins: [{
-    twin: "app/actions/transactions.ts", survivor: "lib/transactions/milestone-service.ts:336",
+    twin: "app/actions/transactions.ts", survivor: "lib/transactions/milestone-service.ts:337",
     steps: {
       file_function: "app/actions/transactions.ts completeMilestone(milestoneId, completedBy?, notes?) (wave-155 base 6e562189, :181) → TransactionService.completeMilestone",
       intended_behaviour: "mark one deal milestone completed (status, completed_at, completed_by, notes) and log it on the deal's timeline",
-      candidate_survivor: "lib/transactions/milestone-service.ts:336 completeMilestone — what the deal page reaches through app/actions/transaction-milestones.ts:48 completeMilestoneAction (← transaction-detail-client.tsx:830)",
+      candidate_survivor: "lib/transactions/milestone-service.ts:337 completeMilestone — what the deal page reaches through app/actions/transaction-milestones.ts:48 completeMilestoneAction (← transaction-detail-client.tsx:830)",
       survivor_covers: "the same completion, pinned to brokerage + deal (the twin keyed a bare milestone id), with the deadline mirror, the lifecycle row and the portal fan-out the twin never had",
       callers_migrated: "the twin had 0 importers (named / dynamic / namespace / barrel, runtime and scripts) — nothing to migrate; the kept-row reason (converging three doors is a deal-domain change) does not apply to retiring an UNWIRED twin",
       unique_behaviour: "the optional completion note — MERGED onto the survivor first (CompleteMilestoneParams.notes + completeMilestoneAction notes). NOT merged: a body-supplied completedBy (an attestation; the survivor stamps the session user)",
-      retired_with_tombstone: "app/actions/transactions.ts LANE 155R28 block — tombstone names lib/transactions/milestone-service.ts:336 (copilot.ts's twin is lane 155R29's decision)",
+      retired_with_tombstone: "app/actions/transactions.ts LANE 155R28 block — tombstone names lib/transactions/milestone-service.ts:337 (copilot.ts's twin is lane 155R29's decision)",
       guards_rerun: RERUN,
     } }] },
   completeTask: { verdict: "kept", class: "homonym", survivor: null, dependency: "journey-tasks.ts:79 completes a CONTACT PORTAL journey task (client_portal_activity + client_documents; 0 importers — its caller is the portal journey, lane 146C's app/portal/**); tasks.ts:364 completes a staff task row (tasks; 1 importer). Different tables, different audiences." },
