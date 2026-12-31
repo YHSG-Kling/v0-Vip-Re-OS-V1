@@ -4005,7 +4005,9 @@ File: `supabase/migrations/m1612-the-platform-company-is-organized-in-florida.sq
 
 **Rollback:** write back the kept `product_brand` (`update public.platform_settings set product_brand = '<kept json>'::jsonb where id = '<kept id>';`), then `alter table public.platform_contract_templates drop constraint if exists platform_contract_templates_platform_values_sha256_format;`, `alter table public.platform_contract_templates drop column if exists platform_values_sha256;` and `alter table public.platform_settings drop column if exists legal_record;`. Every approval's fingerprint is lost with the column; no version binds until the packet is applied again and the owner approves again.
 
-**Code waiting on this packet:** until it is applied the record reads as not on file and no approval records a fingerprint, so every text that names a platform field binds no one and no approval can be recorded (fail closed). Each use is driven with the column absent by `test:wave159-l` R4:
+Until it is applied the record reads as not on file and no approval records a fingerprint, so every text that names a platform field binds no one and no approval can be recorded (fail closed). Each use below is driven with its column absent by `test:wave159-l` R4, and the refusal is relayed in words.
+
+**Code waiting on this packet:**
 
 | file | exported function | read or write | packet-only schema | guard key | assertion id |
 |---|---|---|---|---|---|

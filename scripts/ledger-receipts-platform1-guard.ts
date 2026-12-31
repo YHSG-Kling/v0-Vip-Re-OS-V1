@@ -271,7 +271,12 @@ const CASES: ModuleCase[] = [
   { file: "app/actions/admin/subscription-agreement.ts", fn: "signSubscriptionAgreementAction", args: () => [{ templateId: X, signedName: "Pat Broker" }], action: "subscription.agreement.sign", subject: ["subscription_contract_template", X], risk: "LEGAL",
     seed: () => ({ users: users(), platform_contract_templates: [{ id: X, contract_type: "subscription_agreement", is_active: true, body_text: "Agreement text", version: 1 }], tenant_contract_signatures: [], brokerages: [{ id: B, name: "Brokerage" }] }), refuse: "tenant_contract_signatures",
     stubs: { "next/headers": { headers: async () => new Map() },
-             "@/lib/legal/subscription-agreement": { assessSignatoryAuthority: async () => { count("assessSignatoryAuthority"); return { ok: true, authority: { authorized: true } } }, acceptanceRefusal: () => null, buildAcceptanceRow: () => ({ ok: true, row: {} }) } } },
+             // FIXTURE MOVED (legal r3b / r4): the door fills the platform's and the subscriber's fields, reads the approval's
+             // platform fingerprint and checks a signature under an older legal name before it builds the row — stubbed here so
+             // the receipt rule (one receipt, executed or failed) is what this case judges; those rules are driven in test:wave159-l.
+             "@/lib/storage/platform-contract-document": { platformLegalFieldValues: async () => ({}), mintContractDocumentUrl: async () => ({ ok: false, error: "not minted in this case" }) },
+             "@/lib/legal/subscription-agreement": { assessSignatoryAuthority: async () => { count("assessSignatoryAuthority"); return { ok: true, authority: { authorized: true } } }, acceptanceRefusal: () => null, buildAcceptanceRow: () => ({ ok: true, row: {} }),
+               subscriberLegalFieldValues: () => ({}), readApprovedPlatformFingerprint: async () => null, signedLegalNameChanged: () => null } } },
   { file: "app/actions/brief-audio.ts", fn: "generateBriefAudio", args: () => [{ brief: { summary: "Three closings this week.", priorities: [], metrics: [] } }], action: "brief.audio.generate", subject: ["user", U], risk: "LOW_RISK_WRITE", flip: true,
     stubs: { "@/lib/voice/voice-resolver": { resolveSelfVoice: async () => ({ voiceId: "voice-1", source: "generic" }) }, "@/lib/video/realism-profile": { elevenLabsModelForLane: () => "tts-model", withNaturalPauses: (s: string) => s },
              "@/lib/voice/elevenlabs-tts": { synthesizeSpeech: async () => { count("synthesizeSpeech"); return R.fail ? { success: false, error: "tts refused" } : { success: true, audioBuffer: Buffer.from("x") } }, audioBufferToDataUrl: () => "data:audio/mpeg;base64,eA==" } } },

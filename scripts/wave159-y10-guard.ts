@@ -504,7 +504,8 @@ async function n22() {
       users: people(), agents: roster(),
       teams: [], team_members: [], locations: [], brokerage_brand_settings: [], user_role_assignments: [], organization_members: [], brokerage_settings: [],
       platform_credentials: [{ id: id(), brokerage_id: B, platform: "sendgrid", is_active: true, config: { from_email: "news@harbor-fixture.test", from_name: "Harbor Fixture Realty" } }],
-      platform_settings: [{ id: id(), product_brand: { name: "VIP Agents", legalName: "Platform Fixture, Inc.", postalAddress: "500 Platform Way, Austin, TX 78701" } }],
+      // FIXTURE MOVED (legal r4 P1): the company's legal name is its LEGAL RECORD (platform_settings.legal_record), never the brand kit.
+      platform_settings: [{ id: id(), product_brand: { name: "VIP Agents", postalAddress: "500 Platform Way, Austin, TX 78701" }, legal_record: { legalEntityName: "Platform Fixture, Inc." } }],
       subscriptions: [{ id: id(), brokerage_id: B, status: "active", trial_end: null, created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z" }],
       contacts: C.map(contact),
       // C[2] unsubscribed: consent and suppression are checked per recipient at the send, whatever authorized it.

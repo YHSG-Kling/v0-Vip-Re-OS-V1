@@ -211,9 +211,13 @@ async function main() {
   section("OC-27 — one configurable product name; the company is VIPAgents.ai; never a subscriber's brand")
   {
     const D0 = BRAND.DEFAULT_PRODUCT_BRAND as Row | undefined
-    check("OC-27 POSITIVE (red at base) the company is VIPAgents.ai in ONE spelling (the consent kernel's), the ONE brand constant carries a neutral product name and no second company field, and a stored brand may rename the product and set the company's legal name",
+    // STRICTER (legal r4 P1): the stored brand renames the product but can no longer set the company's legal name — that is read
+    // from the platform's legal record (a superadmin's, after step-up), which the resolver is handed as its second argument.
+    const withRecord = (r: Row, legalEntityName: string | null) => typeof BRAND.resolveProductBrand === "function" ? BRAND.resolveProductBrand(r, { legalEntityName }) : r
+    check("OC-27 POSITIVE (red at base) the company is VIPAgents.ai in ONE spelling (the consent kernel's), the ONE brand constant carries a neutral product name and no second company field, and a stored brand may rename the product; the company's legal name comes only from its legal record — a brand kit's own copy is never read",
       COMPANY === "VIPAgents.ai" && !!D0 && !("companyName" in D0) && typeof D0.name === "string" && !SUBSCRIBER_OR_OLD_NAME.test(`${D0.name} ${D0.tagline} ${D0.voicePitch}`)
-      && brandOf({ name: "Nova OS", legalName: "Nova Labs, Inc." }).legalName === "Nova Labs, Inc." && brandOf({}).legalName === null && brandOf({ name: "Nova OS" }).name === "Nova OS", { COMPANY, D0 })
+      && brandOf({ name: "Nova OS", legalName: "Nova Labs, Inc." }).legalName === null && withRecord({ name: "Nova OS" }, "Nova Labs, Inc.").legalName === "Nova Labs, Inc."
+      && withRecord({ name: "Nova OS", legalName: "Brand Kit Copy LLC" }, null).legalName === null && brandOf({}).legalName === null && brandOf({ name: "Nova OS" }).name === "Nova OS", { COMPANY, D0 })
     check("…POSITIVE CONTROL the old-name finder sees the retired product name and a subscriber's brand", SUBSCRIBER_OR_OLD_NAME.test("Brought to you by VIP Agents") && SUBSCRIBER_OR_OLD_NAME.test("The Kling Group at AXEN Realty") && !SUBSCRIBER_OR_OLD_NAME.test("rendered with the Kling video model"))
     check("OC-27 the positioning says who built it and why, with no performance number", !!D0 && /built by people who work in real estate/i.test(String(D0.tagline)) && !/\d/.test(String(D0.tagline)))
     const platformFiles = ["lib/platform/product-brand.ts", "lib/platform/growth-funnel.ts", "lib/platform/platform-marketing-loop.ts", "lib/platform/prospect-followup.ts", "app/dashboard/superadmin/growth/page.tsx", "app/dashboard/superadmin/growth/brand-topics-card.tsx", "app/privacy/request/page.tsx", "app/components/features/lead-magnets/MagnetBuilder.tsx",

@@ -146,7 +146,8 @@ function world(extra: Partial<Parameters<typeof memSupabase>[1]> = {}): MemClien
     leads: [{ id: L1, brokerage_id: B, email: "lead-one@example.test", phone: null, phone_digits: null, contact_id: null, opt_out_channels: [], email_opt_out: false, status: "new" }],
     contact_suppression_list: [], platform_suppression_list: [], contact_consent_events: [], agent_action_ledger: [],
     // The platform's own records (OC-21): its brand kit (the sender identity on its email) and its prospective subscribers.
-    platform_settings: [{ id: id(), product_brand: { name: "VIP Agents", legalName: PLATFORM_LEGAL, postalAddress: PLATFORM_POSTAL } }],
+// FIXTURE MOVED (legal r4 P1): the company's legal name is its LEGAL RECORD (platform_settings.legal_record), never the brand kit.
+    platform_settings: [{ id: id(), product_brand: { name: "VIP Agents", postalAddress: PLATFORM_POSTAL }, legal_record: { legalEntityName: PLATFORM_LEGAL } }],
     platform_prospects: [], platform_reception_calls: [], superadmin_audit_log: [],
     // Both tenants pay (the subscription half of the egress pre-flight is not under test here).
     subscriptions: [B, B_BARE, B_NOLIC].map((b) => ({ id: id(), brokerage_id: b, status: "active", trial_end: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })),
@@ -600,7 +601,9 @@ async function main() {
     const platformWorld = (brandKit: Row = { name: "VIP Agents", legalName: PLATFORM_LEGAL, postalAddress: PLATFORM_POSTAL }) => {
       const mem = world()
       const T = mem.tables as Record<string, Row[]>
-      T.platform_settings = [{ id: id(), product_brand: brandKit }]
+      // FIXTURE MOVED (legal r4 P1): a case's legal name goes on the legal record; the brand kit keeps the rest.
+      const { legalName: recordName, ...kit } = brandKit
+      T.platform_settings = [{ id: id(), product_brand: kit, legal_record: recordName ? { legalEntityName: recordName } : null }]
       T.brokerage_brand_settings = [{ id: id(), brokerage_id: B, email_signature_html: `<p>${TENANT_BRAND_SIGNATURE}</p>` }]
       const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString()
       T.platform_prospects = [
