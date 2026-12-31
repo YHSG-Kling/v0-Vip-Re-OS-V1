@@ -1,0 +1,95 @@
+{
+  "hook": "Just Listed",
+  "address": "48 Harbor View Drive",
+  "cityState": "Sampleton, ST",
+  "price": "$849,000",
+  "bedrooms": "4",
+  "bathrooms": "3",
+  "sqft": "2,600",
+  "imageUrls": [
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/01-front-twilight.png",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/10-aerial.png",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/02-entry.jpg",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/04-great-room.png",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/05-kitchen.jpg",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/07-primary-bedroom.jpg",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/08-primary-bath.jpg"
+  ],
+  "photoFocus": {
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/01-front-twilight.png": {
+      "x": 0.47,
+      "y": 0.55
+    },
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/10-aerial.png": {
+      "x": 0.42,
+      "y": 0.55
+    },
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/02-entry.jpg": {
+      "x": 0.45,
+      "y": 0.55
+    },
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/04-great-room.png": {
+      "x": 0.52,
+      "y": 0.45
+    },
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/05-kitchen.jpg": {
+      "x": 0.62,
+      "y": 0.6
+    },
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/07-primary-bedroom.jpg": {
+      "x": 0.55,
+      "y": 0.62
+    },
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/08-primary-bath.jpg": {
+      "x": 0.62,
+      "y": 0.66
+    }
+  },
+  "photoLabels": {
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/10-aerial.png": "setting from above",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/02-entry.jpg": "entry",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/04-great-room.png": "great room",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/05-kitchen.jpg": "kitchen",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/07-primary-bedroom.jpg": "primary bedroom",
+    "http://127.0.0.1:32855/storage/v1/object/public/demo/08-primary-bath.jpg": "primary bath"
+  },
+  "brand": {
+    "primaryColor": "#14213D",
+    "accentColor": "#E9B44C",
+    "logoUrl": "(fixture logo)",
+    "agentName": "Jordan Ellis (Sample)",
+    "agentPhone": "(555) 010-0134",
+    "showEhoMark": true,
+    "fontFamily": "Newsreader",
+    "brokerageName": "Harborline Realty (Sample)",
+    "licenseLine": "ST License # SAMPLE-000"
+  },
+  "voiceoverUrl": "http://127.0.0.1:32855/storage/v1/object/public/twin-voice-samples/00000000-0000-4000-8000-0000000000b1/narration/00000000-0000-4000-8000-000000000201.mp3",
+  "qrCaption": "Scan to tour",
+  "captionScript": "Just listed at 48 Harbor View Drive in Sampleton, ST.\nThe setting from above takes in a pool and dock.\nThe entry has wide-plank white oak.\nThe great room has vaulted glass to the bay.\nThe kitchen has sage cabinets and quartz.\nThe primary bedroom has a sloped ceiling.\nThe primary bath has a freestanding tub.\n4 bedrooms, 3 baths, 2,600 square feet.\nOffered at $849,000.\nBook your private tour.",
+  "photoSource": "ai_generated_demo",
+  "spokenSeconds": 34,
+  "spokenSecondsSource": "measured",
+  "kind": "listing_promo",
+  "music_mood": "upbeat",
+  "thumbnail_props": {
+    "kind": "listing",
+    "title": "48 Harbor View Drive",
+    "subtitle": "Just Listed",
+    "eyebrow": "JUST LISTED",
+    "heroImageUrl": "http://127.0.0.1:32855/storage/v1/object/public/demo/01-front-twilight.png",
+    "agentName": "Jordan Ellis (Sample)",
+    "brand": {
+      "primaryColor": "#14213D",
+      "accentColor": "#E9B44C",
+      "brokerageName": "Harborline Realty (Sample)",
+      "showEhoMark": true
+    },
+    "seoHint": "Just listed at 48 Harbor View Drive in Sampleton, ST. The setting from above takes in a pool and dock. The entry has wide-plank white oak."
+  },
+  "audit_blobs": "render-inputs/00000000-0000-4000-8000-0000000000b1/00000000-0000-4000-8000-000000000201.json",
+  "audit_omitted": [
+    "qrCodeDataUrl",
+    "captionsCues"
+  ]
+}
