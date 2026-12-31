@@ -1,0 +1,41 @@
+
+> vip-smart-real-estate-os@0.0.0 test:proxy-graph-budget
+> tsx scripts/proxy-graph-budget-guard.ts
+
+
+[1 · positive controls — a synthetic tree the rule must judge]
+  ✓ POSITIVE CONTROL: a tree reaching budget+1 modules through a DYNAMIC import fails (41 > 40)
+  ✓ POSITIVE CONTROL: a commented-out import and an `import type` edge are NOT followed
+  ✓ CONTROL: the same tree with the dynamic edge cut passes (the walker counts what it reaches, nothing else)
+
+[2 · the real proxy.ts graph]
+  ✓ proxy.ts resolves
+  ✓ the walker sees the proxy's known edge (lib/billing/billing-access.ts) — a resolver that resolves nothing would report 1
+  · proxy.ts reaches 25 first-party module(s), static + dynamic (budget 40; wave 100 abort: 827; denominator: first-party .ts/.tsx/.js/.json only)
+  ✓ RULE: proxy.ts reaches ≤ 40 first-party modules
+  · 2 module(s) outside the audited set — the chain that pulls each in:
+      proxy.ts → lib/platform/tenant-sso.ts → lib/net/public-address.ts
+      proxy.ts → lib/platform/tenant-sso.ts
+
+[3 · positive control — a synthetic app/ tree the app rule must judge]
+  ✓ POSITIVE CONTROL: an app/ page reaching budget+1 modules through a dynamic import fails (6 > 5, entries=2)
+  ✓ POSITIVE CONTROL: the same tree fails the UNION budget when it is set one below the union
+  ✓ CONTROL: the same tree with the dynamic edge cut passes
+
+[4 · the real app/ graph — what the SERVER build worker compiles]
+  ✓ the walker finds app/ entries
+  ✓ the walker sees a known heavy surface (app/dashboard/agent/page.tsx reaches > 100 modules) — a resolver that resolves nothing would report 1 everywhere
+  · 1029 app entries; union 5300 first-party modules (budget 5300); heaviest entries:
+       1282  app/dashboard/agent/page.tsx
+       1280  app/crm/page.tsx
+       1280  app/dashboard/transactions/[id]/page.tsx
+       1279  app/dashboard/listings/[id]/lifecycle/page.tsx
+       1238  app/dashboard/marketing/studio/page.tsx
+  ✓ RULE: the heaviest app entry reaches ≤ 1300 first-party modules
+  ✓ RULE: the union of all app entries is ≤ 5300 first-party modules
+
+[blind spots]
+  · computed import specifiers, package `exports` re-exports and tsconfig paths other than @/* and @/components/* are invisible; packages are not counted — a first-party LOWER BOUND, not webpack's module count
+  · the app numbers count modules once; the server compiler parses the client-graph subset TWICE (rsc + ssr layers), and node_modules packages not in serverExternalPackages are not counted at all
+
+ RESULT: 13 passed, 0 failed
