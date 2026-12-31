@@ -1,5 +1,9 @@
 {
  "findings": {
+  "app/api/showings/feedback/[token]/route.ts::POST": {
+   "status": "ADJUDICATED",
+   "evidence": "public token door, not a seat door: route.ts matches feedback_token AND request id before any write and 404s otherwise (app/api/showings/feedback/[token]/route.ts:83); tenant and showing come from that row (fbReq.brokerage_id, fbReq.showing_id). The census reads a 'session' only one hop away (lib/ai/models.ts checkCompliance's cookie client), visible since wave 160 pointed the import at the module instead of the lib/ai barrel."
+  },
   "app/actions/accounting-sync.ts::pushAgentCommissionToQuickBooksAction": {
    "status": "ADJUDICATED",
    "evidence": "own-row: read and write pinned to the SESSION agent - lib/finance/scoped-accounting-export.ts:188 and :234 .eq(\"agent_id\", agentRow.id)"

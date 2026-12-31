@@ -15,7 +15,7 @@ import { applyKernelBrandVoice, isBrandVoiceBlocked } from "@/lib/kernel/adapter
 import { incrementFeatureUsage } from "@/lib/kernel/0.1-feature-access"
 import { mayUseFeature } from "@/lib/billing/billing-access"
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
-import { generateAIResponse } from "@/lib/ai"
+import { generateAIResponse } from "@/lib/ai/models"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { scheduleSocialPost, getConnectedAccounts } from "@/app/actions/social-media-automation"
 import { createVideoProject } from "@/app/actions/video/create-video-project"

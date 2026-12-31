@@ -1,6 +1,6 @@
 
 
-import { runPipelineSimple } from "@/lib/ai"
+import { runPipelineSimple } from "@/lib/ai/pipeline"
 import { createClient } from "@/lib/supabase/server"
 import { isValidUUID } from "@/lib/validations"
 import { CONTENT_TYPES, type ContentType, LISTING_PUBLIC_COLUMNS } from "@/lib/constants"

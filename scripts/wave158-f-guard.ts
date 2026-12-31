@@ -88,7 +88,7 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__F.ctx()",
   "@/lib/kernel/action-ledger": "export async function ledgerSessionAction(_c, run){ globalThis.__F.ledger++; return run() }; export async function withActionLedger(_c, run){ globalThis.__F.ledger++; return run() }; export async function ledgerToolCall(_c, run){ return run() }; export function governanceRecord(){ return {} }; export async function recordNonAction(){ return null }",
   "@/lib/brokerage/get-default-commission-structure": "export async function getDefaultCommissionStructure(b){ return globalThis.__F.structure(b) }",
-  "@/lib/ai/generate": `export function bookedGenerateObject(){ return async () => { ${MODEL}; return { object: {} } } }; export function bookedGenerateText(){ return async () => { ${MODEL}; return { text: '' } } }`,
+  "@/lib/ai/generate": `export async function generateAIJSON(){ ${MODEL}; return {} }; export function bookedGenerateObject(){ return async () => { ${MODEL}; return { object: {} } } }; export function bookedGenerateText(){ return async () => { ${MODEL}; return { text: '' } } }`,
   "@/lib/ai/resolve-model": "export function resolveModel(m){ return m }",
   "@/lib/ai/models": [
     `export async function generateTextRouted(){ ${MODEL}; return { text: '' } }; export async function generateObjectRouted(){ ${MODEL}; return { object: {} } }`,

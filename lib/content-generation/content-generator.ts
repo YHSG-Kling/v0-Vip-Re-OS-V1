@@ -7,7 +7,7 @@
 // reaching these builders. `server-only` fails a future client import at build.
 import "server-only"
 
-import { runPipelineSimple } from "@/lib/ai"
+import { runPipelineSimple } from "@/lib/ai/pipeline"
 import { contentFeatureForType } from "@/lib/ai/content-features"
 
 // ============================================

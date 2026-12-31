@@ -978,7 +978,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
 - Registry ids: `md:book_publishing`. Proofs (derived): `test:book-publishing`.
 - Chain: buildKdpPackage (lib/lead-magnets/book-publishing-produce.ts).
-- Evidence (re-read every run): `lib/lead-magnets/book-publishing-produce.ts:222` defines `buildKdpPackage`; `app/actions/lead-magnets-actions.ts:663` calls `buildKdpPackage`.
+- Evidence (re-read every run): `lib/lead-magnets/book-publishing-produce.ts:212` defines `buildKdpPackage`; `app/actions/lead-magnets-actions.ts:663` calls `buildKdpPackage`.
 - Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Publishing is owner-held.
 
 **`ctv`** — CTV: a spot is staged and launched only under approval and budget.

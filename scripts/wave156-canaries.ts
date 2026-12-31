@@ -1068,7 +1068,7 @@ canary({
       "lib/identity/get-agent-context.ts": `export async function getAgentContext(){ return { isAuthenticated: true, userId: ${JSON.stringify(u("a", 92))}, brokerageId: ${JSON.stringify(u("b", 63))}, role: "agent", agentId: null } }`,
       "lib/brokerage/get-default-commission-structure.ts": "export async function getDefaultCommissionStructure(){ globalThis.__P.count('terms'); return { grossRateDecimal: 0.05, resolvedFrom: 'fixture', resolvedGrossRateDecimal: 0.05, agentBuyerSideRate: 0.025, agentListingSideRate: 0.025, brokerageBuyerSideRate: 0.005, brokerageListingSideRate: 0.005 } }",
       "lib/brokerage/index.ts": "export async function getDefaultCommissionStructure(){ globalThis.__P.count('terms'); return { grossRateDecimal: 0.05, resolvedFrom: 'fixture', resolvedGrossRateDecimal: 0.05, agentBuyerSideRate: 0.025, agentListingSideRate: 0.025, brokerageBuyerSideRate: 0.005, brokerageListingSideRate: 0.005 } }",
-      "lib/ai/index.ts": "export async function generateAIJSON(){ globalThis.__P.count('model'); return { scenarios: [{ months: 6, appreciation: 0.03 }] } }",
+      "lib/ai/generate.ts": "export function bookedGenerateObject(){ return async () => { globalThis.__P.count('model'); return { object: {}, usage: {} } } }; export async function generateAIJSON(){ globalThis.__P.count('model'); return { scenarios: [{ months: 6, appreciation: 0.03 }] } }",
     },
     replace: { "lib/kernel/action-ledger.ts": "export async function withActionLedger(_c, run){ return run() }; export async function ledgerSessionAction(_c, run){ return run() }; export async function ledgerToolCall(_c, run){ return run() }" },
   }),

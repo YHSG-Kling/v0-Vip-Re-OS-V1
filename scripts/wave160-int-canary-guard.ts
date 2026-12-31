@@ -204,6 +204,16 @@ async function main() {
   t = await tick(await mutated(CRON, "if (!may.ok) throw new Error(", "if (false) throw new Error("), world({ ...logo, post: borrowed() }))
   check("[failing control] with the verdict ignored the borrowed account is used", t.posted === 1, t)
 
+  section("one logo reader")
+  // A logo's BYTES come from lib/branding/logo-readable.ts logoStorage only: never a URL fetched by a consumer.
+  const { execSync } = await import("node:child_process")
+  const { blankComments } = await import("./strip-comments")
+  const FETCHED = /(?:\bfetch|\bapprovedImageBytes)\s*\([^)\n]*logo|\bcallConnector\b[^;]{0,200}?\burl:\s*[\w.]*logoUrl\b/i
+  const product = execSync("git ls-files app lib", { cwd: ROOT, encoding: "utf8" }).split("\n").filter((f) => /\.tsx?$/.test(f) && existsSync(join(ROOT, f)))
+  const fetchers = product.filter((f) => FETCHED.test(blankComments(readFileSync(join(ROOT, f), "utf8"))))
+  check(`no product file fetches a logo URL (${product.length} files read)`, fetchers.length === 0, fetchers)
+  check("[control] the finder names all three shapes it replaced", ['callConnector<Buffer>({\n connector: "asset-download", baseUrl: "", path: "", url: opts.brand.logoUrl,', 'await approvedImageBytes(media?.logoUrl ?? null)', 'await fetch(logoUrl)'].every((x) => FETCHED.test(x)))
+
   console.log(`\nwave160-int-canary: ${passed} passed, ${failed} failed · evidence SIMULATED (in-memory database, no provider)`)
   process.exit(failed ? 1 : 0)
 }
