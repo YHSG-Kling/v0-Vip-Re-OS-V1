@@ -1,0 +1,21 @@
+
+> vip-smart-real-estate-os@0.0.0 test:command-center-scope
+> tsx scripts/command-center-scope-simulator.ts
+
+══════════════════════════════════════════════════
+ Command Center egress-scope simulator
+══════════════════════════════════════════════════
+
+[Layer 1 · resolveEgressScope routes each role]
+  ✓ broker → brokerage, sees all locations
+  ✓ admin WITH location → location scope
+  ✓ team_lead → team scope (teamId set)
+  ✓ agent → agent scope (agentUserId = own user)
+
+[Layer 2 · live: two agents, isolated books]
+  ⏭  Skipped — SUPABASE creds not set (Layer 1 ran).
+
+──────────────────────────────────────────────────
+ RESULT: 4 passed, 0 failed
+ ✅ Command Center egress scope verified — an agent sees only their own book; the brokerage sees the whole house.
+ COMMAND_CENTER_SCOPE_PASS

@@ -1,0 +1,34 @@
+  ✗ no NEW in-memory comparison against a value the column can never hold (23 total, 17 baselined) — lib/ads/ad-manager.ts: status [ad_manager_actions] compare "live"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "launching"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "paused"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "launching"
+ RESULT: 79 passed, 1 failed
+ M app/api/cron/ad-performance-sync/route.ts
+ M app/dashboard/admin/command-center/command-center-client.tsx
+ M app/dashboard/campaigns/ads/ads-campaign-actions.ts
+ M app/dashboard/campaigns/ads/ads-dashboard-client.tsx
+ M lib/ads/ad-manager.ts
+ M lib/ads/ad-plan.ts
+ M lib/ads/connectors/ad-payload.ts
+ M lib/ads/connectors/google.ts
+ M lib/ads/connectors/types.ts
+ M lib/kernel/manager-registry.ts
+ M scripts/wave160-f5-guard.ts
+── LANE UPGRADES · before → after, keyed by existing rows, each with live evidence and a red-at-base guard
+  ✓ every one of 33 lane-upgrade rows names an existing capability, starts from its baseline, stays within its intended grade and names a package-script guard
+  ✓ …POSITIVE CONTROL · an invented row id, a before that is not the baseline, an after above the intended grade, a guard that is no script and script-only evidence are each caught
+  ✗ every one of the 177 upgrade citations still exists and carries its symbol IN CODE (comments stripped, strings blanked)
+      campaign_command: lib/ads/ad-plan.ts:321 no longer carries `proposeAdPlan` in code (first code occurrence now at :333); campaign_command: lib/ads/ad-plan.ts:411 no longer carries `approveAdPlan` in code (first code occurrence now at :423); campaign_command: app/dashboard/campaigns/ads/ads-dashboard-client.tsx:378 no longer carries `AdPlanPanel` in code (first code occurrence now at :405); campaign_command: app/dashboard/campaigns/ads/ads-dashboard-client.tsx:1676 no longer carries `AdPlanP
+  ✓ …POSITIVE CONTROL · the same citation moved one line is caught
+
+── DOC · docs/operations/WAVE159-RETROSPECTIVE-CAPABILITY-MATURITY.md is what the registries generate
+  ✓ the OS coverage ledger's totals line is read from its generated doc (Rows: 3238 — working 3112 · partial 0 · missing 58 · owner-held 68. Consequentia…)
+  ✗ the committed doc is exactly what the registries generate (896 lines)
+--
+
+48 passed, 2 failed
+WAVE159_ZA_FAIL
+failed: every one of the 177 upgrade citations still exists and carries its symbol IN CODE (comments stripped, strings blanked) | the committed doc is exactly what the registries generate (896 lines)
+
+BLIND SPOTS
+  - Historical final reports for waves 146–155 are UNAVAILABLE on this machine (not in the tree or git history). Requirements for those waves are taken from THE DIRECTIVE §11.1's dated summary, the open-loop inventory (143–147 excerpts) and MAINTENANCE_DOMAINS prose — never invented.
+  - Grades are a judgement from sampled call sites and the existing driven guards; this guard proves the cited sites EXIST and carry the symbol in code, not that the grade is right. A reviewer other than the author should re-grade.
+  - Every driven proof here is SIMULATED (in-memory client, injected seams). No live database, provider or model was touched. Live verification is owner-held (release states 2–5).
+  - The trust-class census (Wave 156: 52 unstated autonomous sites) was NOT re-counted — a whole-tree scan is outside this lane's budget.

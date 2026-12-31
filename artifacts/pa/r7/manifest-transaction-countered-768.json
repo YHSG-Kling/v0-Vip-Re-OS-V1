@@ -1,0 +1,633 @@
+{
+  "tree": "after",
+  "app": "http://127.0.0.1:3111",
+  "label": "running app · fixture backend (not the live database)",
+  "scale": 1,
+  "generated": "2026-12-30T20:20:34.066Z",
+  "personas": {
+    "owner": "Broker owner",
+    "officeBroker": "Office broker (Harbor office)",
+    "teamLead": "Team lead (Coastline Collective)",
+    "agent": "Agent (Jordan Reyes)",
+    "agentCedar": "Agent (Cedar Hills office)",
+    "tc": "Transaction coordinator",
+    "compliance": "Compliance officer",
+    "platform": "Platform support staff",
+    "seller": "Seller (portal)",
+    "buyer": "Buyer (portal)",
+    "emptyOwner": "Broker owner, EMPTY tenant",
+    "platformAdmin": "Platform administrator (superadmin)",
+    "vendor": "Vendor — photographer (portal)",
+    "lender": "Lender (vendor seat, category lender)",
+    "titleAgent": "Title agent (vendor seat, category title)",
+    "emptyAgent": "Agent, EMPTY tenant"
+  },
+  "shots": [
+    {
+      "page": "transaction-countered",
+      "title": "Deal from the countered offer",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 360,
+      "file": "transaction-countered@360.png",
+      "status": 200,
+      "finalUrl": "/dashboard/transactions/0000f201-0000-4000-8000-000000000001#main-content",
+      "redirected": true,
+      "ms": 37455,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 1,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 32,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "120 Marsh Hawk Lane",
+        "Contingencies (3 open)",
+        "Next action, by party",
+        "Money",
+        "Documents and signatures",
+        "Financing Pit Stop",
+        "Addenda for signature",
+        "120 Marsh Hawk Lane",
+        "Command Palette"
+      ],
+      "bodyTextSample": "120 Marsh Hawk LaneActive Under Contract$384,000 · signed Nov 30 · closing Jan 8Overdue: hoa review contingency, Dec 29 (1 day overdue)Contingencies (3 open)HOA reviewBuyerDec 29 1 day overdueNo evidence on fileOverdueInspectionBuyer and buyer's agentJan 1 2 days leftEvidence: inspection report on fileOpenFinancingBuyer and lenderJan 5 6 days leftNo evidence on fileOpenNext action, by partyYouFile an extension or notice for the hoa review contingency by Dec 29BuyerFinish inspections and decide by Jan 1SellerAnswer any repair request after the inspectionLenderNo lender is on the file yetTitleIs",
+      "labelPx": 84,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "span.ml-auto.text-xs",
+          "aText": "press U",
+          "b": "p.rounded-lg.border-2",
+          "bText": "Overdue: hoa review contingency, Dec 29 (1 day overdue)",
+          "w": 8,
+          "h": 5
+        },
+        {
+          "a": "h1.text-xl.font-semibold",
+          "aText": "120 Marsh Hawk Lane",
+          "b": "h2.text-sm.font-semibold",
+          "bText": "Financing Pit Stop",
+          "w": 59,
+          "h": 6
+        },
+        {
+          "a": "h1.text-xl.font-semibold",
+          "aText": "120 Marsh Hawk Lane",
+          "b": "span.text-xs.text-muted-foreground",
+          "bText": "Financing milestone approaching · financing in 6d",
+          "w": 54,
+          "h": 6
+        },
+        {
+          "a": "h1.text-xl.font-semibold",
+          "aText": "120 Marsh Hawk Lane",
+          "b": "span",
+          "bText": "No lender quotes on file yet — the rate-refresh race surfaces them as lenders re",
+          "w": 46,
+          "h": 10
+        },
+        {
+          "a": "p.text-sm.text-muted-foreground",
+          "aText": "Port Wren, FL, 34201",
+          "b": "span",
+          "bText": "No lender quotes on file yet — the rate-refresh race surfaces them as lenders re",
+          "w": 27,
+          "h": 14
+        },
+        {
+          "a": "button.inline-flex.items-center",
+          "aText": "Milestones",
+          "b": "span",
+          "bText": "No lender quotes on file yet — the rate-refresh race surfaces them as lenders re",
+          "w": 77,
+          "h": 16
+        },
+        {
+          "a": "p.text-sm.text-muted-foreground",
+          "aText": "$384,000 | buyer",
+          "b": "div.font-semibold.text-base",
+          "bText": "Hazard Insurance",
+          "w": 40,
+          "h": 7
+        },
+        {
+          "a": "div.font-semibold.text-base",
+          "aText": "Hazard Insurance",
+          "b": "button.text-xs.underline",
+          "bText": "Edit deal details",
+          "w": 33,
+          "h": 12
+        },
+        {
+          "a": "div.text-muted-foreground.text-xs",
+          "aText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "b": "button.text-xs.underline",
+          "bText": "Edit deal details",
+          "w": 39,
+          "h": 14
+        },
+        {
+          "a": "div.h-6.w-6",
+          "aText": "1",
+          "b": "div.text-muted-foreground.text-xs",
+          "bText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "w": 5,
+          "h": 15
+        },
+        {
+          "a": "div.text-muted-foreground.text-xs",
+          "aText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "b": "p.text-[10px].font-medium",
+          "bText": "Earnest Money",
+          "w": 22,
+          "h": 10
+        },
+        {
+          "a": "p.text-sm",
+          "aText": "No homeowner's insurance has been recorded for this purchase. A lender will not ",
+          "b": "a.flex.items-center",
+          "bText": "→ CDA Status",
+          "w": 27,
+          "h": 13
+        },
+        {
+          "a": "button.inline-flex.items-center",
+          "aText": "Record bound policy",
+          "b": "div.text-sm.font-medium",
+          "bText": "Stage",
+          "w": 12,
+          "h": 13
+        },
+        {
+          "a": "h4.mb-2.text-xs",
+          "aText": "Insurance vendors on your marketplace",
+          "b": "p.text-xs.truncate",
+          "bText": "UNDER CONTRACT",
+          "w": 80,
+          "h": 10
+        },
+        {
+          "a": "p.text-xs.truncate",
+          "aText": "INSPECTION",
+          "b": "p.text-sm.text-muted-foreground",
+          "bText": "No insurance vendors are published to the client marketplace for this buyer yet.",
+          "w": 77,
+          "h": 15
+        },
+        {
+          "a": "p.text-xs.truncate",
+          "aText": "APPRAISAL",
+          "b": "p.text-sm.text-muted-foreground",
+          "bText": "No insurance vendors are published to the client marketplace for this buyer yet.",
+          "w": 66,
+          "h": 13
+        },
+        {
+          "a": "a.text-blue-600.hover:underline",
+          "aText": "Open the buyer's marketplace at the insurance section →",
+          "b": "p.text-xs.truncate",
+          "bText": "FINANCING PENDING",
+          "w": 122,
+          "h": 8
+        },
+        {
+          "a": "p.text-xs.truncate",
+          "aText": "FINANCING PENDING",
+          "b": "p.mt-2.text-xs",
+          "bText": "Contact details there are governed by the brokerage's RESPA / affiliated-busines",
+          "w": 78,
+          "h": 8
+        },
+        {
+          "a": "p.mt-2.text-xs",
+          "aText": "Contact details there are governed by the brokerage's RESPA / affiliated-busines",
+          "b": "p.text-xs.truncate",
+          "bText": "CLOSING PREP",
+          "w": 87,
+          "h": 12
+        },
+        {
+          "a": "button.inline-flex.items-center",
+          "aText": "Mark Lost",
+          "b": "span.inline-flex.items-center",
+          "bText": "Ask the lender · On track",
+          "w": 69,
+          "h": 15
+        },
+        {
+          "a": "p.font-medium",
+          "aText": "11/29/2026",
+          "b": "p.font-medium",
+          "bText": "Record what the lender requires",
+          "w": 48,
+          "h": 6
+        },
+        {
+          "a": "p.font-medium",
+          "aText": "Not set",
+          "b": "p.font-medium",
+          "bText": "Record what the lender requires",
+          "w": 51,
+          "h": 6
+        },
+        {
+          "a": "p.text-muted-foreground",
+          "aText": "Compliance",
+          "b": "label.flex.items-center",
+          "bText": "Homeowner's / hazard",
+          "w": 29,
+          "h": 10
+        },
+        {
+          "a": "p.text-muted-foreground",
+          "aText": "Deal Type",
+          "b": "label.flex.items-center",
+          "bText": "Homeowner's / hazard",
+          "w": 32,
+          "h": 10
+        },
+        {
+          "a": "p.text-muted-foreground",
+          "aText": "Deal Type",
+          "b": "label.flex.items-center",
+          "bText": "Flood",
+          "w": 4,
+          "h": 10
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 282,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 49,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 5690,
+        "capturedPx": 5690,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "transaction-countered",
+      "title": "Deal from the countered offer",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 768,
+      "file": "transaction-countered@768.png",
+      "status": 200,
+      "finalUrl": "/dashboard/transactions/0000f201-0000-4000-8000-000000000001#main-content",
+      "redirected": true,
+      "ms": 11497,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 36,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "120 Marsh Hawk Lane",
+        "Contingencies (3 open)",
+        "Next action, by party",
+        "Money",
+        "Documents and signatures",
+        "Financing Pit Stop",
+        "Addenda for signature",
+        "120 Marsh Hawk Lane",
+        "Command Palette"
+      ],
+      "bodyTextSample": "120 Marsh Hawk LaneActive Under Contract$384,000 · signed Nov 30 · closing Jan 8Overdue: hoa review contingency, Dec 29 (1 day overdue)Contingencies (3 open)HOA reviewBuyerDec 29 1 day overdueNo evidence on fileOverdueInspectionBuyer and buyer's agentJan 1 2 days leftEvidence: inspection report on fileOpenFinancingBuyer and lenderJan 5 6 days leftNo evidence on fileOpenNext action, by partyYouFile an extension or notice for the hoa review contingency by Dec 29BuyerFinish inspections and decide by Jan 1SellerAnswer any repair request after the inspectionLenderNo lender is on the file yetTitleIs",
+      "labelPx": 48,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "span.flex-1",
+          "aText": "Our Terms of Service have been updated (2026-07-01). Please review and re-accept",
+          "b": "p.font-semibold",
+          "bText": "Deal desk, compliance & finance",
+          "w": 19,
+          "h": 14
+        },
+        {
+          "a": "span.inline-flex.items-center",
+          "aText": "Active Under Contract",
+          "b": "p.mt-3.text-xs",
+          "bText": "Press ⌘K (Ctrl K) to jump to any page.",
+          "w": 124,
+          "h": 8
+        },
+        {
+          "a": "button.inline-flex.items-center",
+          "aText": "Add deadlines to calendar",
+          "b": "h1.text-xl.font-semibold",
+          "bText": "120 Marsh Hawk Lane",
+          "w": 157,
+          "h": 8
+        },
+        {
+          "a": "button.inline-flex.items-center",
+          "aText": "Milestones",
+          "b": "span.text-xs.text-muted-foreground",
+          "bText": "Financing milestone approaching · financing in 6d",
+          "w": 39,
+          "h": 5
+        },
+        {
+          "a": "h2.text-sm.font-semibold",
+          "aText": "Financing Pit Stop",
+          "b": "p.text-sm.text-muted-foreground",
+          "bText": "$384,000 | buyer",
+          "w": 55,
+          "h": 18
+        },
+        {
+          "a": "button.text-xs.underline",
+          "aText": "Edit deal details",
+          "b": "span",
+          "bText": "No lender quotes on file yet — the rate-refresh race surfaces them as lenders re",
+          "w": 80,
+          "h": 12
+        },
+        {
+          "a": "div.h-6.w-6",
+          "aText": "2",
+          "b": "div.font-semibold.text-base",
+          "bText": "Hazard Insurance",
+          "w": 9,
+          "h": 9
+        },
+        {
+          "a": "div.h-6.w-6",
+          "aText": "6",
+          "b": "span.inline-flex.items-center",
+          "bText": "Not yet provided",
+          "w": 8,
+          "h": 7
+        },
+        {
+          "a": "div.font-semibold.text-base",
+          "aText": "Hazard Insurance",
+          "b": "p.text-[10px].font-medium",
+          "bText": "Inspection",
+          "w": 52,
+          "h": 5
+        },
+        {
+          "a": "p.text-[10px].font-medium",
+          "aText": "Earnest Money",
+          "b": "div.text-muted-foreground.text-xs",
+          "bText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "w": 14,
+          "h": 6
+        },
+        {
+          "a": "p.text-[10px].font-medium",
+          "aText": "Inspection",
+          "b": "div.text-muted-foreground.text-xs",
+          "bText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "w": 52,
+          "h": 6
+        },
+        {
+          "a": "p.text-[10px].font-medium",
+          "aText": "Appraisal",
+          "b": "div.text-muted-foreground.text-xs",
+          "bText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "w": 49,
+          "h": 6
+        },
+        {
+          "a": "p.text-[10px].font-medium",
+          "aText": "Financing",
+          "b": "div.text-muted-foreground.text-xs",
+          "bText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "w": 50,
+          "h": 6
+        },
+        {
+          "a": "p.text-[10px].font-medium",
+          "aText": "Clear to Close",
+          "b": "div.text-muted-foreground.text-xs",
+          "bText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "w": 4,
+          "h": 6
+        },
+        {
+          "a": "div.text-muted-foreground.text-xs",
+          "aText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "b": "p.text-[9px].text-muted-foreground",
+          "bText": "TC / Agent",
+          "w": 44,
+          "h": 9
+        },
+        {
+          "a": "div.text-muted-foreground.text-xs",
+          "aText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "b": "p.text-[9px].text-muted-foreground",
+          "bText": "Lender",
+          "w": 31,
+          "h": 9
+        },
+        {
+          "a": "div.text-muted-foreground.text-xs",
+          "aText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "b": "p.text-[9px].text-muted-foreground",
+          "bText": "Lender",
+          "w": 31,
+          "h": 9
+        },
+        {
+          "a": "div.text-muted-foreground.text-xs",
+          "aText": "The buyer's homeowner's policy — the lender needs evidence of coverage about 10 ",
+          "b": "p.text-[9px].text-muted-foreground",
+          "bText": "TC / Buyer",
+          "w": 17,
+          "h": 12
+        },
+        {
+          "a": "p.text-xs.truncate",
+          "aText": "INSPECTION",
+          "b": "p.text-sm.text-muted-foreground",
+          "bText": "No insurance vendors are published to the client marketplace for this buyer yet.",
+          "w": 77,
+          "h": 12
+        },
+        {
+          "a": "p.mt-2.text-xs",
+          "aText": "Contact details there are governed by the brokerage's RESPA / affiliated-busines",
+          "b": "p.text-xs.truncate",
+          "bText": "FINANCING PENDING",
+          "w": 122,
+          "h": 7
+        },
+        {
+          "a": "div.text-muted-foreground.text-sm",
+          "aText": "No due date yet.",
+          "b": "button.inline-flex.items-center",
+          "bText": "Close Transaction",
+          "w": 92,
+          "h": 18
+        },
+        {
+          "a": "p",
+          "aText": "The lender has not recorded its insurance requirement on its loan file yet.",
+          "b": "button.inline-flex.items-center",
+          "bText": "Mark Lost",
+          "w": 69,
+          "h": 14
+        },
+        {
+          "a": "label.flex.items-center",
+          "aText": "Mortgagee clause (as the lender wrote it)",
+          "b": "p.text-muted-foreground",
+          "bText": "Brokerage",
+          "w": 27,
+          "h": 6
+        },
+        {
+          "a": "button.inline-flex.items-center",
+          "aText": "Record",
+          "b": "p.font-medium",
+          "bText": "Next step: The lender records the delivery and the buyer's receipt.",
+          "w": 36,
+          "h": 9
+        },
+        {
+          "a": "div.font-semibold.text-base",
+          "aText": "Closing team",
+          "b": "p.text-muted-foreground",
+          "bText": "Reading the contract's contingencies…",
+          "w": 104,
+          "h": 10
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 358,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 45,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 4905,
+        "capturedPx": 4905,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "transaction-countered",
+      "title": "Deal from the countered offer",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 1280,
+      "file": "transaction-countered@1280.png",
+      "status": 200,
+      "finalUrl": "/dashboard/transactions/0000f201-0000-4000-8000-000000000001",
+      "redirected": false,
+      "ms": 23645,
+      "consoleErrors": [
+        "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+        "WebSocket is already in CLOSING or CLOSED state.",
+        "WebSocket connection to 'ws://127.0.0.1:3111/_next/webpack-hmr?id=goMy33N0u4pwuGoIAVSTZ' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+        "Failed to fetch suggested vendors: TypeError: Failed to fetch ⏎ at fetchServerAction (http://127.0.0.1:3111/_next/static/chunks/node_modules_next_dist_client_0r5nbpw._.js:11232:23)",
+        "Each child in a list should have a unique \"key\" prop.%s%s See https://react.dev/link/warning-keys for more information. ⏎ Check the render method of `ErrorBoundary`.",
+        "%o ⏎ %s TypeError: Failed to fetch at fetchServerAction (http://127.0.0.1:3111/_next/static/chunks/node_modules_next_dist_client_0r5nbpw._.js:11232:23) The above error occurred in the <ClosingTeamSection> component. It was handled by the <ErrorBoundaryHandler> error boundary.",
+        "[Dashboard] Error boundary: TypeError: Failed to fetch ⏎ at fetchServerAction (http://127.0.0.1:3111/_next/static/chunks/node_modules_next_dist_client_0r5nbpw._.js:11232:23)",
+        "[GlobalError] root layout failed: TypeError: Failed to fetch ⏎ at fetchServerAction (http://127.0.0.1:3111/_next/static/chunks/node_modules_next_dist_client_0r5nbpw._.js:11232:23)"
+      ],
+      "pageErrors": [
+        "Failed to fetch"
+      ],
+      "failedRequests": [
+        "GET /api/dashboard/badge-counts — net::ERR_CONNECTION_REFUSED",
+        "POST /dashboard/transactions/0000f201-0000-4000-8000-000000000001 — net::ERR_CONNECTION_REFUSED",
+        "POST /api/errors/collect — net::ERR_CONNECTION_REFUSED",
+        "GET /__nextjs_font/geist-mono-latin.woff2 — net::ERR_CONNECTION_REFUSED"
+      ],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 0,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 0,
+        "trapped": false,
+        "skipUsed": false,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "Something went wrong"
+      ],
+      "bodyTextSample": "Something went wrongThe page could not load. Try again, and if it keeps happening, contact support.Try again",
+      "labelPx": 30,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 3,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 0,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 900,
+        "capturedPx": 900,
+        "truncatedAtPx": null
+      },
+      "serverLost": true
+    }
+  ]
+}
