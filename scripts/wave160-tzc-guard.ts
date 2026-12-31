@@ -280,7 +280,7 @@ async function main() {
   await check("CONTROL the same Florida transaction text keeps the federal window", () => text(cc, "FL", lateEastern, { marketing: false }) === true)
   await check("CONTROL Texas's row names calls only: a Sunday 10:00 text is open, a call is not", () => text(cc, "TX", "2027-01-03T16:00:00Z") === true && cc.checkQuietHours("+15125550199", new Date("2027-01-03T16:00:00Z"), { verifiedState: "TX" }).allowed === false)
   await check("every seeded calling row states the channels its statute names", async () => { const reg = await load(REG); return reg.STATE_CALLING_RULES.map((r: Row) => `${r.jurisdiction}:${r.callingRule.channels?.join("+")}`).join() === "FL:call+sms,MD:call+sms,OK:call+sms,TX:call" || reg.STATE_CALLING_RULES.map((r: Row) => r.callingRule.channels) })
-  await check("a row that states no channels covers texts too (fail closed)", async () => { const reg = await load(REG); return reg.callingRuleCovers({ startHour: 9, endHour: 20, sunday: null, maxCallsPer24h: null }, "sms") === true })
+  await control("a row that states no channels covers texts too (fail closed)", REG, "...r, key:", "...r, callingRule: { ...r.callingRule, channels: undefined }, key:", (m) => m.callingLimitsFor(["TX"], "sms").startHour === 8)
   await check("the gate: a Florida marketing text at 20:30 is held, the transaction text goes", async () => {
     const tcpa = await load("lib/communication/tcpa-gate.ts")
     const Real = Date

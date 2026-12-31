@@ -124,7 +124,7 @@ export interface CallingRule extends CallingHours {
 }
 
 /** PURE: does a calling rule's window govern this channel? */
-export const callingRuleCovers = (rule: CallingRule, channel: "call" | "sms"): boolean => !rule.channels || rule.channels.includes(channel)
+const callingRuleCovers = (rule: CallingRule, channel: "call" | "sms"): boolean => !rule.channels || rule.channels.includes(channel)
 
 /** What a seeded advertising row asks of the caller. */
 export interface AdvertisingRequirement {
