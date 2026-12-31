@@ -12,7 +12,7 @@
  *
  * Run: npx tsx scripts/second-opinion-simulator.ts   (npm run test:second-opinion)
  */
-import { secondOpinionFor, SECOND_OPINION_PLAYS } from "../lib/kernel/second-opinion"
+import { secondOpinionFor, SECOND_OPINION_PLAYS } from "../lib/kernel/second-opinion-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

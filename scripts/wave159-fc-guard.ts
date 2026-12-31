@@ -281,7 +281,7 @@ async function main() {
     !DOCK_RULE(okSlot1 + " .launcher-slot-2 { position: fixed; right: var(--launcher-right); bottom: calc(var(--launcher-base) + 4rem); }", [], 4)
     && !DOCK_RULE(okSlot1, ['className="launcher-slot-2 z-40"'], 4) && !DOCK_RULE(".launcher-slot-2 { position: fixed; right: calc(var(--launcher-right) + var(--launcher-step)); bottom: var(--launcher-base); }", [], 4)
     && DOCK_RULE(okSlot1, ['className="launcher-slot-1 z-40"'], 0))
-  const MBN = await load("app/components/layout/mobile-bottom-nav.tsx")
+  const MBN = await load("app/components/layout/app-shell.tsx")
   if (fn(MBN, "MobileBottomNav")) {
     const html = render(h(MBN.MobileBottomNav, { items: [{ id: "home", label: "Home", href: "/dashboard", icon: "Home" }, { id: "more", label: "More", href: "/dashboard/more", icon: "Menu" }] }))
     check("D POSITIVE the bottom nav marks itself (data-mobile-bottom-nav) — the dock's key", /<nav\b[^>]*data-mobile-bottom-nav=""/.test(html), html.slice(0, 200))
@@ -291,7 +291,7 @@ async function main() {
     CORNER.test("fixed z-40 right-4 bottom-20 lg:bottom-6") && CORNER.test("fixed bottom-6 right-6 z-50 flex") && CORNER.test('bottom: "24px",'))
   const ai = code("app/components/shared/internal-ai-assistant.tsx"), mic = code("app/components/layout/floating-voice-fab.tsx"), setup = code("app/components/features/onboarding/AISetupAssistant.tsx")
   check(`D POSITIVE the compiled sheet docks the launchers ABOVE the bottom nav below lg (nav 5rem + border + home inset + 1rem gap) and holds the dock rule: slot 1, every defined slot on one baseline at its own step, never stacked, and every slot a launcher names defined (slots defined: ${slotsIn(compiled).join(", ") || "none"})`,
-    DOCK.test(compiled) && DOCK_RULE(compiled, [ai, mic, setup, shell, hdr], step) && /min-h-20/.test(code("app/components/layout/mobile-bottom-nav.tsx")), { step, slots: slotsIn(compiled), named: slotsNamed([ai, mic, setup, shell, hdr]) })
+    DOCK.test(compiled) && DOCK_RULE(compiled, [ai, mic, setup, shell, hdr], step) && /min-h-20/.test(code("app/components/layout/app-shell.tsx")), { step, slots: slotsIn(compiled), named: slotsNamed([ai, mic, setup, shell, hdr]) })
   // Round-QZ screen loop: inside the shell the assistant opens from the header's button (launcher "header" — its floating
   // launcher stays for the portals). The mic moved into the header at lg and up (lane FC) and then at EVERY width (lane SE:
   // below lg, slot 1 sat on the Shopping card's right edge at 390), so it no longer floats at all. Same assertion: every

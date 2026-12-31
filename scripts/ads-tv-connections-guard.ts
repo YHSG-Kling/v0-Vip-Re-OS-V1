@@ -287,7 +287,7 @@ async function main() {
     check("both connectors refuse to publish when the credential names no tenant (the TV gate cannot run)", !nt.ok && /names no tenant/.test(nt.error ?? "") && !nt2.ok && /names no tenant/.test(nt2.error ?? ""))
     const aud = await gtc.pushCustomAudience({ audienceName: "x", externalAudienceId: null, members: [], cred: { accessToken: "x", accountId: null, config: {}, brokerageId: B1 } })
     check("GroundTruth's connector REFUSES an audience upload (none published) rather than fake ok", !aud.ok && /no first-party audience upload/.test(aud.error ?? ""))
-    for (const f of ["lib/ads/connectors/groundtruth.ts", "lib/ads/connectors/stackadapt.ts"]) {
+    for (const f of ["lib/ads/connectors/registry.ts", "lib/ads/connectors/registry.ts"]) {
       const src = code(f)
       check(`${f}: publish runs the ONE TV gate (ensureCtvBroadcastReady) BEFORE the provider launch; spells no vendor HTTP`, src.indexOf("ensureCtvBroadcastReady(") > 0 && src.indexOf("ensureCtvBroadcastReady(") < src.search(/launch(Groundtruth|Stackadapt)Campaign\(/) && !/https?:\/\/|fetch\(/.test(src))
     }
@@ -297,7 +297,7 @@ async function main() {
     const banned = /\b(genders|age_ranges|income_ranges|demographicSegmentIds|interestSegmentIds|customSegmentIds)\s*:/
     for (const f of ["lib/providers/groundtruth-ads.ts", "lib/providers/stackadapt-ads.ts"]) check(`${f}: no demographic / audience targeting key is sent (fair housing)`, !banned.test(codeNoStrings(f)))
     check("POSITIVE CONTROL: the census sees a planted `genders: [\"M\"]`", banned.test(blankStrings(`const g = { genders: ["M"] }`)))
-    check("ONE TV subsystem holds: neither adapter defines a dispatch…Ctv / …Tv function, nor names the Vibe dispatch or host", ["lib/providers/groundtruth-ads.ts", "lib/providers/stackadapt-ads.ts", "lib/ads/connectors/groundtruth.ts", "lib/ads/connectors/stackadapt.ts"].every((f) => !/export\s+async\s+function\s+dispatch\w*(Ctv|CTV|StreamingTv|Tv)\w*\s*\(/.test(code(f)) && !/dispatchCtvCampaign|api\.vibe\.co/.test(raw(f))))
+    check("ONE TV subsystem holds: neither adapter defines a dispatch…Ctv / …Tv function, nor names the Vibe dispatch or host", ["lib/providers/groundtruth-ads.ts", "lib/providers/stackadapt-ads.ts", "lib/ads/connectors/registry.ts", "lib/ads/connectors/registry.ts"].every((f) => !/export\s+async\s+function\s+dispatch\w*(Ctv|CTV|StreamingTv|Tv)\w*\s*\(/.test(code(f)) && !/dispatchCtvCampaign|api\.vibe\.co/.test(raw(f))))
   }
 
   // ════════════════════════════════════════════════════════════════════════════════════════════

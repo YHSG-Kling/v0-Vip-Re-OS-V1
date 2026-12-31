@@ -335,7 +335,7 @@ async function main() {
     check("the orchestrator stamps the brief on copyCtx BEFORE rendering (the first draft is in the sender's voice)", os.indexOf("readSenderVoiceBrief(args.copyCtx)") < os.indexOf("renderPostcardBothSides6x9({"))
     const callers = ["lib/direct-mail/orchestrate-send.ts", "lib/direct-mail/orchestrate-preset-send.ts", "app/actions/direct-mail.ts"]
     check("every dispatchDirectMail call in this lane's doors passes fromAddress", callers.every((f) => /fromAddress:/.test(noComments(f))))
-    const outside = ["lib/agents/marketing-agent-actions.ts", "lib/ai-isa/direct-mail-trigger.ts", "lib/workflow/adapters/direct-mail.ts", "app/actions/ai-isa.ts", "app/actions/reputation-kernel.ts"]
+    const outside = ["lib/agents/marketing-agent-actions.ts", "lib/ai-isa/direct-mail-trigger.ts", "lib/workflow/adapters/index.ts", "app/actions/ai-isa.ts", "app/actions/reputation-kernel.ts"]
     const noFrom = outside.filter((f) => !/fromAddress:/.test(noComments(f)))
     console.log(`  · ${noFrom.length} out-of-lane callers pass no fromAddress (${noFrom.join(", ")}) — covered by the dispatcher's own resolve + gate (section C), not by the platform fallback`)
     check("the settings action saves / approves through the SAME shape check and gate (approval refuses what a send would refuse)", /senderAddressShapeRefusal\(\{ name: input\.name/.test(noComments("app/actions/direct-mail-settings.ts")) && /decideSenderAddress\(senderAddressFromRow\(row as SenderAddressRow, "tenant_return_address"\)/.test(noComments("app/actions/direct-mail-settings.ts")))

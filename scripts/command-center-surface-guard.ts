@@ -362,7 +362,7 @@ async function main() {
     check("CONTROL: the tab finder reads the mobile bar (≥ 4 tabs)", tabs.length >= 4, tabs.join(","))
     check(`every mobile tab resolves to a page (${tabs.length} tabs)`, tabs.every((h) => routeExists(h)), tabs.filter((h) => !routeExists(h)).join(","))
     check("no mobile tab opens the brokerage lead desk (agents see CONTACTS only — owner ruling)", !tabs.some((h) => h === "/leads" || h.startsWith("/leads/")))
-    for (const f of ["app/mobile/mobile-bottom-nav.tsx", "app/components/layout/mobile-bottom-nav.tsx"]) {
+    for (const f of ["app/mobile/mobile-bottom-nav.tsx", "app/components/layout/app-shell.tsx"]) {
       const code = stripped(f)
       check(`${f}: the bar is a labelled <nav> and marks the current tab (aria-current)`, /<nav aria-label=/.test(code) && /aria-current=\{isActive \?/.test(code))
     }

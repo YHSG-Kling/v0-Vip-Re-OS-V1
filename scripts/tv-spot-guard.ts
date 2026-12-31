@@ -40,14 +40,14 @@ import { createRequire } from "node:module"
 import { stripComments } from "./strip-comments"
 import { memSupabase } from "./in-memory-supabase"
 import { TV_SPOT_SPEC, evaluateTvSpot, captionCuesToSrt, captionCuesToWebVtt, parseFfmpegInfo, tvTrimGainDb, type TvSpotFacts } from "../lib/video/tv-spot"
-import { masterForTv } from "../lib/video/tv-spot-master"
+import { masterForTv } from "../lib/video/tv-spot-produce"
 import { measureTvSpotFile } from "../lib/remotion/music-mixer" // wave 159 (159P): the two ffmpeg meters merged onto the one ffmpeg-static runner
 import { produceTvSpotMaster, tvSpotOf } from "../lib/video/tv-spot-produce"
 import { buildCaptionPlan } from "../lib/video/caption-plan"
 import { MASTER_LOUDNESS } from "../lib/remotion/music-filter-graph"
 // Wave 144 (lane 144H, owner ruling 16): the TV-AD PROVIDER path (the Ads Manager's streaming-TV lane) reads THIS judge.
 import { stageCtvCampaign, ensureCtvBroadcastReady, launchCtvCampaignOnVibe } from "../lib/ads/ctv-campaign"
-import { vibeCtvConnector } from "../lib/ads/connectors/vibe-ctv"
+import { vibeCtvConnector } from "../lib/ads/connectors/registry"
 import { blankStrings } from "./strip-comments"
 import { existsSync } from "node:fs"
 
@@ -228,7 +228,7 @@ async function main() {
   // the end of the file) — never the music mix above it, which is not the TV pass. A missing span fails the read, never passes it.
   const mixerCode = code("lib/remotion/music-mixer.ts"), meterAt = mixerCode.indexOf("export function ffmpegAvailable")
   check("the TV meter span is found in lib/remotion/music-mixer.ts (measureTvSpotFile lives in it)", meterAt >= 0 && mixerCode.slice(meterAt).includes("export async function measureTvSpotFile"))
-  const action = code("app/actions/tv-spot.ts"), master = `${code("lib/video/tv-spot-master.ts")}\n${meterAt >= 0 ? mixerCode.slice(meterAt) : ""}`, produce = code("lib/video/tv-spot-produce.ts")
+  const action = code("app/actions/tv-spot.ts"), master = `${code("lib/video/tv-spot-produce.ts")}\n${meterAt >= 0 ? mixerCode.slice(meterAt) : ""}`, produce = code("lib/video/tv-spot-produce.ts")
   const exportsAll = [...action.matchAll(/^export\s+(async\s+)?(function|const)\s+(\w+)/gm)]
   check("app/actions/tv-spot.ts: every export is an async function; tenant + actor from getAgentContext; the video id is a uuid-checked argument and the ONLY one", exportsAll.length === 2 && exportsAll.every((m) => m[1] && m[2] === "function") && /getAgentContext\(\)/.test(action) && !/export async function \w+\([^)]*brokerage/i.test(action) && (action.match(/\[0-9a-f-\]\{36\}/g) ?? []).length === 2)
   check("the master NEVER trims or cuts: no -t / -ss / -to arguments and no trim/atrim filter (a wrong-length spot is reported, not edited)", !/"-(t|ss|to)"/.test(master) && !/\b(a?trim)\b\s*=/.test(master))
@@ -320,13 +320,13 @@ async function main() {
     check("the CONNECTOR door (ad-connector registry) runs the same gate: with no tenant on the credential nothing is published", !pub.ok && /names no tenant/.test((pub as { error?: string }).error ?? ""))
   }
   {
-    const ctv = code("lib/ads/ctv-campaign.ts"), conn = code("lib/ads/connectors/vibe-ctv.ts"), tv = code("lib/video/tv-spot.ts")
+    const ctv = code("lib/ads/ctv-campaign.ts"), conn = code("lib/ads/connectors/registry.ts"), tv = code("lib/video/tv-spot.ts")
     const launchBody = ctv.slice(ctv.indexOf("export async function launchCtvCampaignOnVibe"), ctv.indexOf("export async function ensureCtvBroadcastReady"))
     check("ORDER at both doors: the gate runs BEFORE the provider dispatch (launch: ensureCtvBroadcastReady before dispatchCtvCampaign; connector: the same)", launchBody.indexOf("ensureCtvBroadcastReady(") > 0 && launchBody.indexOf("ensureCtvBroadcastReady(") < launchBody.indexOf("dispatchCtvCampaign(") && conn.indexOf("ensureCtvBroadcastReady(") > 0 && conn.indexOf("ensureCtvBroadcastReady(") < conn.indexOf("dispatchCtvCampaign(campaignId)"))
     const NUMS = /−24|-24\b|1920|1080|dBTP|LKFS ±/
     check("the provider path RE-SPELLS none of the judge's numbers (derived from TV_SPOT_SPEC) — positive control: the judge itself carries them", !NUMS.test(blankStrings(ctv)) && !NUMS.test(ctv.replace(/\$\{[^}]*\}/g, "")) && NUMS.test(tv))
     const others = ["lib/ads", "lib/providers", "lib/video"].flatMap((d) => (spawnSync("grep", ["-rlE", "dispatchCtvCampaign|api\\.vibe\\.co", d, "--include=*.ts"], { encoding: "utf8" }).stdout ?? "").split("\n").filter(Boolean))
-    check(`ONE TV-ad provider: only lib/providers/vibe.ts speaks Vibe; the dispatch is called only from the ctv lane and its connector (${others.length} file(s) found)`, others.every((f) => ["lib/providers/vibe.ts", "lib/ads/ctv-campaign.ts", "lib/ads/connectors/vibe-ctv.ts"].includes(f)) && others.includes("lib/providers/vibe.ts"), others.join(", "))
+    check(`ONE TV-ad provider: only lib/providers/vibe.ts speaks Vibe; the dispatch is called only from the ctv lane and its connector (${others.length} file(s) found)`, others.every((f) => ["lib/providers/vibe.ts", "lib/ads/ctv-campaign.ts", "lib/ads/connectors/registry.ts"].includes(f)) && others.includes("lib/providers/vibe.ts"), others.join(", "))
     check("tvSpotOf has ONE definition (lib/video/tv-spot.ts); tv-spot-produce re-exports it unchanged", /export function tvSpotOf\(/.test(tv) && !/export function tvSpotOf\(/.test(produce) && /export \{ tvSpotOf, type TvSpotRecord \} from "\.\/tv-spot"/.test(produce))
   }
 

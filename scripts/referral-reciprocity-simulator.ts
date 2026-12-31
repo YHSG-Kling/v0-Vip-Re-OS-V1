@@ -2,7 +2,7 @@
 /**
  * scripts/referral-reciprocity-simulator.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * Proves REFERRAL THANKS (lib/referrals/referral-reciprocity.ts + the cron's runner,
+ * Proves REFERRAL THANKS (lib/referrals/referral-reciprocity-runner.ts + the cron's runner,
  * lib/referrals/referral-reciprocity-runner.ts).
  *
  * LANE FX-C (wave 159 — legal item, RESPA §8) REWROTE THIS PROOF ONTO THE NEW RULE. TOMBSTONE: it used to prove the
@@ -28,7 +28,7 @@ import {
   MIN_RECEIVED,
   REFERRAL_THANKS_RESPA_LINE,
   type PartnerReciprocityInput,
-} from "../lib/referrals/referral-reciprocity"
+} from "../lib/referrals/referral-reciprocity-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

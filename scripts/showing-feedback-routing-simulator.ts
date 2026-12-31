@@ -12,7 +12,7 @@
  *
  * Run: npx tsx scripts/showing-feedback-routing-simulator.ts   (npm run test:showing-feedback-routing)
  */
-import { routeShowingFeedback } from "../lib/intelligence/showing-feedback-routing"
+import { routeShowingFeedback } from "../lib/intelligence/showing-feedback-routing-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

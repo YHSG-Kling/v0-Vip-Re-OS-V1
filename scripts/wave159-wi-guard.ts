@@ -239,7 +239,7 @@ async function main() {
       && [code("lib/branding/business-registration.ts"), code("lib/voice/a2p-registration.ts"), code("lib/voice/carrier-registration-loop.ts")].every((src) => /move your number here/.test(src) && !/move your existing one here/.test(src)),
     { card: words(card).filter((w) => PORT.test(w)), heads: heads.filter((t) => PORT.test(t)) })
 
-  const PT = await load("app/dashboard/admin/phone-settings/phone-test-card.tsx")
+  const PT = await load("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
   const test = typeof PT.PhoneTestCard === "function" ? visible(render(h(PT.PhoneTestCard))) : ""
   check("V3 NEGATIVE (red at base: \"approved for every kind of number you have\") — when the test opens is said in plain words: the carriers' approval of texting",
     /registration is approved by the phone carriers/i.test(test) && !/every kind of number/i.test(test), test.slice(0, 250))

@@ -232,8 +232,8 @@ async function s3() {
 async function s4() {
   section("§4 · ONE ffmpeg meter for the podcast pass and the TV pass, on the one ffmpeg-static runner (lib/remotion/music-mixer.ts) — REAL ffmpeg")
   check("both duplicate files are gone", gone("lib/podcast/episode-audio-measure.ts") && gone("lib/video/tv-spot-measure.ts"))
-  check("each caller's tombstone names its deleted meter and the survivor", tombstoneFor("lib/podcast/episode-audio-measure.ts", "lib/podcast/episode-audio.ts") && tombstoneFor("lib/video/tv-spot-measure.ts", "lib/video/tv-spot-master.ts") && raw("lib/podcast/episode-audio.ts").includes("lib/remotion/music-mixer.ts") && raw("lib/video/tv-spot-master.ts").includes("lib/remotion/music-mixer.ts"))
-  check("both passes import the survivor", /from\s+["']@\/lib\/remotion\/music-mixer["']/.test(stripComments(raw("lib/podcast/episode-audio.ts"))) && /from\s+["']@\/lib\/remotion\/music-mixer["']/.test(stripComments(raw("lib/video/tv-spot-master.ts"))))
+  check("each caller's tombstone names its deleted meter and the survivor", tombstoneFor("lib/podcast/episode-audio-measure.ts", "lib/podcast/episode-audio.ts") && tombstoneFor("lib/video/tv-spot-measure.ts", "lib/video/tv-spot-produce.ts") && raw("lib/podcast/episode-audio.ts").includes("lib/remotion/music-mixer.ts") && raw("lib/video/tv-spot-produce.ts").includes("lib/remotion/music-mixer.ts"))
+  check("both passes import the survivor", /from\s+["']@\/lib\/remotion\/music-mixer["']/.test(stripComments(raw("lib/podcast/episode-audio.ts"))) && /from\s+["']@\/lib\/remotion\/music-mixer["']/.test(stripComments(raw("lib/video/tv-spot-produce.ts"))))
   // One canonical path: the survivor already loaded ffmpeg-static (FFMPEG_BIN); the meter reads THAT loader, never a second copy.
   const LOADER = /createRequire\(import\.meta\.url\)\("ffmpeg-static"\)/g
   const mixer = stripComments(raw("lib/remotion/music-mixer.ts"))

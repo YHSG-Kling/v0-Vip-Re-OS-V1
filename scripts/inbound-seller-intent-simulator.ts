@@ -12,7 +12,7 @@
  *
  * Run: npx tsx scripts/inbound-seller-intent-simulator.ts   (npm run test:inbound-seller-intent)
  */
-import { classifyInboundSellerIntent } from "../lib/intelligence/inbound-seller-intent"
+import { classifyInboundSellerIntent } from "../lib/intelligence/inbound-seller-intent-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

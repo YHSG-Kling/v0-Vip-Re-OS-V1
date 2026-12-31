@@ -12,7 +12,7 @@
  *
  * Run: npx tsx scripts/open-house-lead-routing-simulator.ts   (npm run test:open-house-lead-routing)
  */
-import { selectOpenHouseHandoffs } from "../lib/intelligence/open-house-lead-routing"
+import { selectOpenHouseHandoffs } from "../lib/intelligence/open-house-lead-routing-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

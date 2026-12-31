@@ -52,7 +52,7 @@
  *   3. HUBSPOT (wave 72A owner ruling, tied into this proof per the task):
  *      the inbound HubSpot pull is ABSENT from stripped source while the
  *      outbound sync is PRESENT — see lib/crm/import-pull.ts's tombstone and
- *      lib/crm/providers/hubspot.ts's survivor.
+ *      lib/crm/sync.ts's survivor.
  *
  * No network calls: the AI reply generation / actual email dispatch inside
  * processInboundEmail is asserted by SOURCE, never invoked live here — the
@@ -384,8 +384,8 @@ function testHubSpotSyncOutOnly() {
   check("lib/providers/hubspot/client.ts: the OUTBOUND functions still stand (upsertContactByEmail, createContact)",
     /export async function upsertContactByEmail/.test(adapter) && /export async function createContact/.test(adapter))
 
-  const outbound = stripped("lib/crm/providers/hubspot.ts")
-  check("lib/crm/providers/hubspot.ts (the survivor): still calls the outbound adapter functions",
+  const outbound = stripped("lib/crm/sync.ts")
+  check("lib/crm/sync.ts (the survivor): still calls the outbound adapter functions",
     /upsertContactByEmail\(/.test(outbound) && /createContact\(/.test(outbound))
 
   const panel = stripped("app/dashboard/superadmin/brokerages/[id]/tenant-crm-pull-panel.tsx")
@@ -396,7 +396,7 @@ function testHubSpotSyncOutOnly() {
   // defect it was written for — a live "hubspot" code reference in a fixture
   // reads as present; the same text inside a `//` comment strips to absent.
   const liveFixture = 'export async function pullHubSpot() { return listContactsPage("t", {}) }\n'
-  const commentFixture = '// TOMBSTONE: hubspot inbound pull retired, see lib/crm/providers/hubspot.ts:25\nexport const DONE = true\n'
+  const commentFixture = '// TOMBSTONE: hubspot inbound pull retired, see lib/crm/sync.ts:43\nexport const DONE = true\n'
   check('positive control: a live "hubspot"/"listContactsPage" code line is still detected after stripping',
     /hubspot/i.test(blankComments(liveFixture)) || /listContactsPage/.test(blankComments(liveFixture)))
   check('tombstone lesson: the SAME words inside a // COMMENT strip to absent (not a call site)',

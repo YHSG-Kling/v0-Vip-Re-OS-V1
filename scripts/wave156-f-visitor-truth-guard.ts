@@ -215,7 +215,7 @@ async function main() {
   const sourcer = await load("lib/lead-pipeline/site-visitor-sourcer.ts")
   const rawTypes = await load("lib/lead-pipeline/raw-record-types.ts")
   const capture = await load("lib/lead-intelligence/visitor-email-capture.ts")
-  const linkRule = await load("lib/lead-intelligence/visitor-link-decision.ts")
+  const linkRule = await load("lib/lead-intelligence/visitor-identity-resolver.ts")
   const erasure = await load("lib/privacy/visitor-data-erasure.ts")
   const newsletter = await load("lib/content/newsletter-enrollment.ts")
   const intentCampaign = await load("lib/kernel/intent-campaign.ts")
@@ -327,7 +327,7 @@ async function main() {
     && decide([{ ids: ["x"], refused: false }, { ids: ["y"], refused: false }]).reason === "identifiers_disagree"
     && decide([{ ids: ["x"], refused: false }, { ids: [], refused: true }]).reason === "lookup_refused"
     && decide([]).reason === "no_match")
-  const ruleSrc = code("lib/lead-intelligence/visitor-link-decision.ts")
+  const ruleSrc = code("lib/lead-intelligence/visitor-identity-resolver.ts")
   check("D7 the rule takes no inferred signal — its input names no IP, device, fingerprint or geolocation", ruleSrc.length > 0 && !/\b(ip_?address|ipAddress|fingerprint|device_?id|geoloc|user_?agent)\b/i.test(ruleSrc))
   check("D8 POSITIVE CONTROL — that finder DOES see an IP-shaped input", /\b(ip_?address|ipAddress|fingerprint|device_?id|geoloc|user_?agent)\b/i.test("function decide(ipAddress: string)"))
 

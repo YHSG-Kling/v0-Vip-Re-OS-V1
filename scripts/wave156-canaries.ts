@@ -1006,10 +1006,10 @@ canary({
     neg("one person's email beside ANOTHER person's phone links nobody", !v("sess-mixed")?.contact_id && !v("sess-mixed")?.identified_at, v("sess-mixed"))
     await drive(() => post({ sessionId: "sess-ann", email: "ANN@example.test" }))
     pos("a first-party form submit whose email exactly ONE contact holds links that session (the legitimate path still works)", v("sess-ann")?.contact_id === vANN && !!v("sess-ann")?.identified_at, v("sess-ann"))
-    const link = await load("lib/lead-intelligence/visitor-link-decision.ts")
-    if (loaded(link, "lib/lead-intelligence/visitor-link-decision.ts", "decideVisitorLink")) {
+    const link = await load("lib/lead-intelligence/visitor-identity-resolver.ts")
+    if (loaded(link, "lib/lead-intelligence/visitor-identity-resolver.ts", "decideVisitorLink")) {
       neg("the link rule refuses ambiguity, disagreement and a refused read (fail closed)", link.decideVisitorLink([{ ids: ["x", "y"], refused: false }]).link === false && link.decideVisitorLink([{ ids: ["x"], refused: false }, { ids: ["y"], refused: false }]).link === false && link.decideVisitorLink([{ ids: ["x"], refused: true }]).link === false)
-      src("the rule takes no inferred signal — its source names no IP, device, fingerprint or geolocation input", !/\b(ip_?address|ipAddress|fingerprint|device_?id|geoloc|user_?agent)\b/i.test(code("lib/lead-intelligence/visitor-link-decision.ts")))
+      src("the rule takes no inferred signal — its source names no IP, device, fingerprint or geolocation input", !/\b(ip_?address|ipAddress|fingerprint|device_?id|geoloc|user_?agent)\b/i.test(code("lib/lead-intelligence/visitor-identity-resolver.ts")))
     }
     ctrl("no visitor-identification vendor was called (refusing fetch counted 0)", calls("fetch") === 0, logged("fetch"))
   },
