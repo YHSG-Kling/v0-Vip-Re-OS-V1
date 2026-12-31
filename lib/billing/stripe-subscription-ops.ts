@@ -698,7 +698,7 @@ export function planLifecycleReminder(
 
 // TOMBSTONE (legal r3, repository working rules §1): planSecondAnnualNotice planned the second annual notice beside the reminder
 // planner with its own copy of the status, cancel and period rules. Merged onto the SURVIVOR: planLifecycleReminder(…, "second")
-// at lib/billing/stripe-subscription-ops.ts:649, which now takes the term from the row like the first notice does.
+// at lib/billing/stripe-subscription-ops.ts:665, which now takes the term from the row like the first notice does.
 /** The ledger cycle of an annual renewal's second notice — one per renewal date, whether or not a hold moved the charge. */
 const secondNoticeCycle = (renewalIso: string) => `renewal_second:${new Date(Date.parse(renewalIso)).toISOString().slice(0, 10)}`
 

@@ -1569,6 +1569,57 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
     } else check("R4 the brand door, the legal record's door, the record reader and the approval door load", false)
   }
 
+  // ── R4c (legal r4, P2.3) ─ NO TEXT THE PRODUCT SHOWS SAYS ITS WORDS WAIT FOR COUNSEL. The owner ruled (2026-12-30) "clear the counsel
+  // wording"; the review of a58147f2b found two that survived: a net-sheet line ("counsel/owner to confirm") and a visitor-tracking
+  // screen ("pending legal review"). BUILT: no scan read product copy before — every earlier check read one named file. This reads
+  // every app/ and lib/ source file with its COMMENTS blanked (a tombstone or a WAS note is not copy) and its strings KEPT (the copy
+  // is in the strings), and reports file:line. Exclusions are named, with the reason, and published beside the count.
+  section("R4c — no screen, message or document the product shows says its words wait for counsel (legal r4, P2.3)")
+  {
+    const COUNSEL_WAIT = /\bcounsel\s*(?:\/|or|and)\s*(?:the\s+)?owner\s+to\s+confirm|\bpending\s+(?:legal|counsel|attorney|lawyer)\s+review|\bawaiting\s+(?:licensed\s+|legal\s+)?counsel|\bcounsel\s+to\s+confirm|\bcounsel\s+review\s+required|\bpending\s+(?:owner\s*\/\s*)?counsel\s+(?:approval|review)|\bnot\s+(?:yet\s+)?reviewed\s+by\s+(?:licensed\s+)?(?:counsel|an?\s+attorney)|\b(?:legal|counsel)\s+review\s+pending|\bwaits?\s+for\s+(?:licensed\s+)?counsel|\bwaiting\s+(?:for|on)\s+(?:licensed\s+)?counsel/gi
+    // Named exclusions — the ONLY lines not judged. Each is a record the product keeps about its own wording, shown on no screen.
+    const EXCLUDED: Array<{ file: string; line: RegExp; why: string }> = [
+      { file: "lib/kernel/compliance/consent-component.ts", line: /^\s*(?:evidence|counselQuestions):\s*\[/,
+        why: "CONSENT_WORDING_STORE's evidence and question lists quote the owner's rulings as given (the 2026-12-09 addendum's own words); the one app reader, app/privacy/request/page.tsx, maps each entry's key only, and no app file names counselQuestions" },
+    ]
+    const files = ["app", "lib"].flatMap((r) => walk(r, /\.(ts|tsx)$/))
+    const hitsIn = (file: string, src: string) => {
+      const scan = blankComments(src), lines = src.split("\n"), out: string[] = []
+      for (const m of scan.matchAll(COUNSEL_WAIT)) {
+        const at = scan.slice(0, m.index).split("\n").length
+        if (EXCLUDED.some((x) => x.file === file && x.line.test(lines[at - 1] ?? ""))) continue
+        out.push(`${file}:${at} "${m[0]}"`)
+      }
+      return out
+    }
+    const hits = files.flatMap((f) => hitsIn(f, raw(f)))
+    const excludedCount = files.flatMap((f) => { const scan = blankComments(raw(f)), lines = raw(f).split("\n"); return [...scan.matchAll(COUNSEL_WAIT)].filter((m) => EXCLUDED.some((x) => x.file === f && x.line.test(lines[scan.slice(0, m.index).split("\n").length - 1] ?? ""))) }).length
+    check(`R4c no app/ or lib/ text says its words wait for counsel — ${files.length} files read, comments blanked, strings kept; ${excludedCount} line(s) excluded by name (${EXCLUDED.map((x) => x.file).join(", ")}: ${EXCLUDED.map((x) => x.why).join("; ")})`,
+      files.length > 1000 && hits.length === 0, hits)
+    // POSITIVE CONTROL: the two lines the review found, verbatim from a58147f2b, are each caught; their comment form is not.
+    const PRE_FIX_NET_SHEET = 'label: `${st.label} — ${st.citation} (read ${st.retrievedOn}; effective date ${st.effectiveDate ?? "not recorded"}; counsel/owner to confirm). ${st.payerNote ?? "Who pays is set by your contract."}`'
+    const PRE_FIX_VISITOR = "<p>Your privacy notice must say that\n              personal links do this — that wording is pending legal review and is not provided here.</p>"
+    const caught = (name: string, src: string) => hitsIn(name, src).length
+    check("R4c POSITIVE CONTROL the net-sheet line and the visitor-tracking sentence the review found (as they stood at a58147f2b) are each caught, the rendered net sheet's label too; the same words in a comment are not",
+      caught("lib/offers/net-sheet-calc.ts", `const x = { ${PRE_FIX_NET_SHEET} }`) === 1 && caught("app/dashboard/admin/visitor-tracking/page.tsx", PRE_FIX_VISITOR) === 1
+      && caught("lib/x.ts", "// WAS: counsel/owner to confirm; pending legal review") === 0 && caught("lib/x.ts", "const s = 'Draft — pending counsel review'") === 1 && caught("lib/x.ts", "const s = \"that wait for counsel\"") === 1)
+    check("R4c CONTROL an exclusion covers only its named line in its named file: the same quoted words elsewhere in that file, or that line in another file, are caught",
+      caught("lib/kernel/compliance/consent-component.ts", "    evidence: ['product draft, COUNSEL REVIEW REQUIRED'],") === 0 && caught("lib/kernel/compliance/consent-component.ts", "    label: 'product draft, COUNSEL REVIEW REQUIRED',") === 1
+      && caught("lib/other.ts", "    evidence: ['product draft, COUNSEL REVIEW REQUIRED'],") === 1)
+    const storeReaders = files.filter((f) => f.startsWith("app/") && /CONSENT_WORDING_STORE/.test(stripComments(raw(f))))
+    const keyOnly = (src: string) => { const uses = stripComments(src).replace(/^import[^\n]*\n/gm, "").match(/CONSENT_WORDING_STORE[^\n]*/g) ?? []
+      return uses.length > 0 && uses.every((u) => /^CONSENT_WORDING_STORE\.map\(\(e\) => \w+\(svc, e\.key\)\)\)?$/.test(u)) }
+    check("R4c the exclusion's reason holds: no app file names counselQuestions, and every app reader of the consent wording store maps an entry's key only (CONTROL a reader that renders an entry's evidence is caught)",
+      files.filter((f) => f.startsWith("app/") && /counselQuestions/.test(stripComments(raw(f)))).length === 0 && storeReaders.length > 0 && storeReaders.every((f) => keyOnly(raw(f)))
+      && !keyOnly("const list = CONSENT_WORDING_STORE.map((e) => e.evidence.join(' '))"), storeReaders)
+    // P2.3 the resolved wording itself: the net sheet's statute line is an estimate whose amount owed is the settlement statement's;
+    // the visitor-tracking screen gives the notice sentence to use, ready to paste.
+    const net = stripComments(raw("lib/offers/net-sheet-calc.ts")), vt = stripComments(raw("app/dashboard/admin/visitor-tracking/page.tsx"))
+    check("R4c (P2.3) the net sheet's statute line says it is an estimate and that the amount owed is the one on the settlement statement the title or settlement company issues at closing; the visitor-tracking screen gives the privacy-notice sentence to use",
+      /An estimate from the statute's rate: the amount owed is the one on the settlement statement the title or settlement company issues at closing\./.test(net)
+      && /This sentence says it, and you may use it as\s+written:/.test(vt) && /Opening our website another way does not identify you to us\./.test(vt) && !/pending legal review/.test(vt))
+  }
+
   // ── O3 earlier versions: exactly the recorded ones, verified, never the current one; the page's production rule ───────────
   const prevFn = agreement.previousLegalVersions as ((h: any[], p: any[], c: any[], a?: any[]) => any[]) | undefined
   const listable = agreement.listablePreviousVersions as ((v: any[], b: any) => any[]) | undefined
