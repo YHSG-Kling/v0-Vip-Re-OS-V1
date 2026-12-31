@@ -1,0 +1,72 @@
+d8027981a absent
+c78cac38e absent
+f8051662a absent
+8146a3e82 absent
+ae24870f2 absent
+788bb39f9 absent
+7f9cc733e absent
+8c16fddd8 absent
+df082ad5a absent
+7bdd21065 Owner scale: judge every screen, video and feature against the best, never the norm
+f2995deec m1596 applied live: no AI seat may approve a support grant
+8d8b12aed CODE GREEN: fcb940be8, the wave-160 head — chain GUARD_EXIT=0, guards and build runs green
+185
++ claude/compassionate-faraday-q540f9
+  main
+* w160-ads
++ w160-f6
++ w160-lp1
++ w160-lp2
++ w160-lvc
++ w160-lvl
++ w160-nat
++ w160-pa
++ w160-pb
+  remotes/origin/claude/compassionate-faraday-q540f9
+  remotes/origin/main
+  remotes/origin/wip/wave159-UNVERIFIED-backup
+lib/ads:
+ad-creative-engine.ts
+ad-creator-types.ts
+ad-creator.ts
+ad-destination.ts
+ad-engagement-decay.ts
+ad-lead-intake.ts
+ad-manager.ts
+ad-monitor-vocabulary.ts
+ad-monitor.ts
+ad-outcome-loop.ts
+ad-performance-ingest.ts
+audience-eligibility.ts
+audience-exclusion.ts
+audience-persona-basis.ts
+audience-reengagement.ts
+audience-source-rules.ts
+chatgpt-campaign.ts
+connection-status.ts
+connectors
+creative-fatigue-runner.ts
+ctv-campaign.ts
+facebook-audience-sync-types.ts
+facebook-audience-sync.ts
+fb-audience-templates.ts
+launch-assembler.ts
+listing-ad-producer.ts
+orchestrate-ad-retarget-send.ts
+persona-audience.ts
+promote-post.ts
+stuck-ad-action-policy.ts
+stuck-ad-action-reaper.ts
+
+lib/ads/connectors:
+ad-payload.ts
+chatgpt.ts
+google.ts
+groundtruth.ts
+meta.ts
+pii.ts
+registry.ts
+stackadapt.ts
+types.ts
+vibe-ctv.ts
+5
