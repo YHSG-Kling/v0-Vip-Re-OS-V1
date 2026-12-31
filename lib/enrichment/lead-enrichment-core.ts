@@ -73,7 +73,7 @@ import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-manageme
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isLeadInLiveDeal } from "./deal-suppression"
-import { hasUsableIdentifier, readEnrichmentPurchaseHistory, enrichmentRepurchaseRefusal } from "./identifier-guard"
+import { hasUsableIdentifier, readEnrichmentPurchaseHistory, enrichmentRepurchaseRefusal, MAIL_ADDRESS_ENRICHMENT_TRIGGER, holdsRuledOutAddress } from "./identifier-guard"
 import { leadEnrichmentIsFresh, leadHasEnrichmentEvidence } from "./lead-freshness"
 // Wave 142 (lane 142D): the inline drain dispatch — pure, the drain itself is imported lazily inside it.
 import { dispatchInlineEnrichmentDrain, type InlineEnrichmentDrain, type InlineDrainDispatch } from "./inline-drain"
@@ -194,7 +194,7 @@ export async function queueLeadEnrichment(params: {
 
     const { data: lead, error: readError } = await supabase
       .from("leads")
-      .select("id, status, first_name, last_name, email, phone, last_enriched_at, enrichment_profile")
+      .select("id, status, first_name, last_name, email, phone, last_enriched_at, enrichment_profile, mailing_address, mailing_address_verified, mailing_address_source")
       .eq("id", leadId)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
@@ -214,7 +214,7 @@ export async function queueLeadEnrichment(params: {
 
     // Evidence, not stamps — see ./lead-freshness for why the timestamp alone is
     // a lie on this table.
-    if (leadEnrichmentIsFresh(lead, { freshnessDays: params.freshnessDays })) {
+    if (params.triggerType !== MAIL_ADDRESS_ENRICHMENT_TRIGGER && leadEnrichmentIsFresh(lead, { freshnessDays: params.freshnessDays })) {
       return { queued: false, reason: "recently_enriched" }
     }
 
@@ -235,7 +235,7 @@ export async function queueLeadEnrichment(params: {
       brokerageId, column: "lead_id", subjectId: leadId, enrichmentType: params.enrichmentType ?? "skip_trace",
     })
     const refusal = enrichmentRepurchaseRefusal(history, {
-      triggerType: params.triggerType, requestedByUserId: params.requestedByUserId,
+      triggerType: params.triggerType, requestedByUserId: params.requestedByUserId, lobRuledAddressHeld: holdsRuledOutAddress(lead),
     })
     if (refusal) return { queued: false, reason: refusal.reason, error: refusal.error }
 

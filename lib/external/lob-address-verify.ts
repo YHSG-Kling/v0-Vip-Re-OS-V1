@@ -70,7 +70,8 @@ export async function verifyAddressViaLob(address: LobAddressInput): Promise<{ d
 
   const d = res.data
   const deliverability = typeof d.deliverability === "string" ? d.deliverability : null
-  const verified = deliverability === "deliverable"
+  // Unnecessary unit is "deliverable, but the secondary unit information is unnecessary" (docs.lob.com) — mailable.
+  const verified = deliverability === "deliverable" || deliverability === "deliverable_unnecessary_unit"
   return {
     data: {
       verified,

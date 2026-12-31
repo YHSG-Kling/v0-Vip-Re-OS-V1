@@ -357,6 +357,7 @@ export async function approveClientMessage(
           mailingAddress: lead.mailing_address, city: lead.mailing_city, state: lead.mailing_state, zip: lead.mailing_zip,
           qrScanUrl: await printedQrScanUrl(),
           systemSource: "agent_client_message",
+          clientMessageId: messageId,
         })
         if (!r.success) return await fail(supabase, messageId, r.error ?? r.fellBackReason ?? "direct mail send failed")
       } else {
@@ -427,6 +428,7 @@ export async function approveClientMessage(
         mailingAddress: addr.street, city: addr.city, state: addr.state, zip: addr.zip,
         qrScanUrl: await printedQrScanUrl(),
         systemSource: "agent_client_message",
+        clientMessageId: messageId,
       })
       if (!r.success) return await fail(supabase, messageId, r.error ?? r.fellBackReason ?? "direct mail send failed")
     } else {

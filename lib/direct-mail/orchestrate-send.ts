@@ -75,6 +75,8 @@ export interface OrchestrateSendArgs {
   agentName?:  string | null
   agentTitle?: string | null
   systemSource?: string
+  /** Wave 160 TZC: what must still hold for a held piece to be re-sent automatically. */
+  retryPrecondition?: import("@/lib/direct-mail/retry-precondition").MailRetryPrecondition
   /** Postcard size when pieceType='postcard'. Default 4x6. 6x9 is
    *  Lob's premium tier (~$1.10/piece vs ~$0.78 for 4x6) and gets a
    *  property photo hero + status badge — reserve for listing
@@ -94,6 +96,8 @@ export interface OrchestrateSendArgs {
 
 export interface OrchestrateSendResult {
   success:    boolean
+  /** Held with no address verdict yet (wave 160 TZC) — nothing mailed, nothing ruled; keep the unit of work. */
+  deferred?: boolean
   providerKey?: string
   messageId?:   string
   /** When true the orchestrator used the rendered piece; when false
@@ -358,6 +362,7 @@ export async function orchestrateRenderAndSend(
       ? { ledger: { detail: { ...experimentLedgerDetail({ key: "direct_mail_variant", arm: variantPick.variantId }), bandit_pick_reason: variantPick.pickReason }, policyKey: "direct_mail_exploration", ...(args.idempotencyKey ? { idempotencyKey: args.idempotencyKey } : {}) } }
       : args.idempotencyKey ? { ledger: { idempotencyKey: args.idempotencyKey } } : {}),
     metadata: {
+      ...(args.retryPrecondition ? { retry_precondition: args.retryPrecondition } : {}),
       template_source: templateSource,
       mail_format:      format,
       sender_address_source: senderAddress?.source ?? null,
@@ -394,6 +399,7 @@ export async function orchestrateRenderAndSend(
     variantPick,
     complianceEventId,
     error:          dispatch.error,
+    deferred:       dispatch.deferred,
     mailed: {
       kind: !rendered ? "provider_template" : backTemplateForLob ? "rendered_image_urls" : "rendered_html",
       content: backTemplateForLob ? JSON.stringify({ front: templateForLob, back: backTemplateForLob }) : templateForLob,

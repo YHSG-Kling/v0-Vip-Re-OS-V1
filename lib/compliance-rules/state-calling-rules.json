@@ -1,14 +1,14 @@
 [
   { "jurisdiction": "FL", "title": "Telephone solicitation hours (8am to 8pm) and three calls per 24 hours", "effectiveDate": "2021-07-01", "lastVerifiedAt": "2026-12-30", "verification": "primary text read",
-    "citations": [{ "title": "Fla. Stat. § 501.616(6)", "url": "https://www.flsenate.gov/Laws/Statutes/2025/501.616" }],
-    "callingRule": { "startHour": 8, "endHour": 20, "sunday": null, "maxCallsPer24h": 3 } },
+    "citations": [{ "title": "Fla. Stat. § 501.616(6)", "url": "https://www.flsenate.gov/Laws/Statutes/2025/501.616" }, { "title": "Fla. Stat. § 501.059(1)(j) (a telephonic sales call includes a text message)", "url": "https://www.flsenate.gov/Laws/Statutes/2025/501.059" }],
+    "callingRule": { "channels": ["call", "sms"], "startHour": 8, "endHour": 20, "sunday": null, "maxCallsPer24h": 3 } },
   { "jurisdiction": "MD", "title": "Telephone solicitation hours (8am to 8pm) and three calls per 24 hours", "effectiveDate": "2024-01-01", "lastVerifiedAt": "2026-12-30", "verification": "primary text read",
-    "citations": [{ "title": "Md. Code, Com. Law § 14-4502 (Stop the Spam Calls Act of 2023)", "url": "https://mgaleg.maryland.gov/mgawebsite/Laws/StatuteText?article=gcl&section=14-4502&enactments=false" }],
-    "callingRule": { "startHour": 8, "endHour": 20, "sunday": null, "maxCallsPer24h": 3 } },
+    "citations": [{ "title": "Md. Code, Com. Law § 14-4502 (Stop the Spam Calls Act of 2023)", "url": "https://mgaleg.maryland.gov/mgawebsite/Laws/StatuteText?article=gcl&section=14-4502&enactments=false" }, { "title": "Md. Code, Com. Law § 14-4501 (a telephone solicitation is named as made by call, text message or voicemail)", "url": "https://mgaleg.maryland.gov/mgawebsite/Laws/StatuteText?article=gcl&section=14-4501&enactments=false" }],
+    "callingRule": { "channels": ["call", "sms"], "startHour": 8, "endHour": 20, "sunday": null, "maxCallsPer24h": 3 } },
   { "jurisdiction": "OK", "title": "Telephone solicitation hours (8am to 8pm) and three calls per 24 hours", "effectiveDate": "2022-11-01", "lastVerifiedAt": "2026-12-30", "verification": "primary text read",
-    "citations": [{ "title": "Okla. Stat. tit. 15, § 775C.4 (Telephone Solicitation Act of 2022)", "url": "https://www.oklegislature.gov/OK_Statutes/CompleteTitles/os15.rtf" }],
-    "callingRule": { "startHour": 8, "endHour": 20, "sunday": null, "maxCallsPer24h": 3 } },
+    "citations": [{ "title": "Okla. Stat. tit. 15, § 775C.4 (Telephone Solicitation Act of 2022)", "url": "https://www.oklegislature.gov/OK_Statutes/CompleteTitles/os15.rtf" }, { "title": "Okla. Stat. tit. 15, § 775C.2 (a commercial telephonic sales call is named as made by call, text message or voicemail)", "url": "https://www.oklegislature.gov/OK_Statutes/CompleteTitles/os15.rtf" }],
+    "callingRule": { "channels": ["call", "sms"], "startHour": 8, "endHour": 20, "sunday": null, "maxCallsPer24h": 3 } },
   { "jurisdiction": "TX", "title": "Telephone solicitation hours (weekdays and Saturday 9am to 9pm, Sunday noon to 9pm)", "effectiveDate": "2009-04-01", "lastVerifiedAt": "2026-12-30", "verification": "primary text read",
     "citations": [{ "title": "Tex. Bus. & Com. Code § 301.051(b)(2)", "url": "https://statutes.capitol.texas.gov/Docs/BC/htm/BC.301.htm" }],
-    "callingRule": { "startHour": 9, "endHour": 21, "sunday": { "startHour": 12, "endHour": 21 }, "maxCallsPer24h": null } }
+    "callingRule": { "channels": ["call"], "startHour": 9, "endHour": 21, "sunday": { "startHour": 12, "endHour": 21 }, "maxCallsPer24h": null } }
 ]

@@ -62,10 +62,16 @@ export interface OrchestratePresetSendArgs {
   teamId?:      string | null
   agentUserId?: string | null
   systemSource?: string
+  /** Wave 160 TZC: the agent_client_messages row this piece is for, so a later automatic re-send updates that row. */
+  clientMessageId?: string
+  /** Wave 160 TZC: what must still hold for a held piece to be re-sent automatically. */
+  retryPrecondition?: import("@/lib/direct-mail/retry-precondition").MailRetryPrecondition
 }
 
 export interface OrchestratePresetSendResult {
   success:        boolean
+  /** Held with no address verdict yet (wave 160 TZC) — nothing mailed, nothing ruled; keep the unit of work. */
+  deferred?: boolean
   providerKey?:   string
   messageId?:     string
   rendered:       boolean
@@ -333,6 +339,8 @@ export async function orchestratePresetSend(
     systemSource:   args.systemSource ?? "preset",
     metadata: {
       preset_id:   preset.id,
+      ...(args.clientMessageId ? { agent_client_message_id: args.clientMessageId, retry_precondition: { kind: "agent_client_message", messageId: args.clientMessageId } } : {}),
+      ...(args.retryPrecondition ? { retry_precondition: args.retryPrecondition } : {}),
       preset_name: preset.name,
       rendered,
       fell_back_reason: fellBackReason,
@@ -380,6 +388,7 @@ export async function orchestratePresetSend(
     fellBackReason,
     presetName:     preset.name,
     error:          dispatch.error,
+    deferred:       dispatch.deferred,
   }
 }
 
