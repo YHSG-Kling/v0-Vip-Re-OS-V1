@@ -1,0 +1,22 @@
+legal r4/r4b guard results at 62483daa9 (SIMULATED, in-memory; no database, no network)
+wave159-l-guard exit=0 cond=--conditions=react-server   - §L9b reads the door's parameter NAMES; a person or tenant passed inside an object under another name 
+wave160-lp2-guard exit=0 cond=none RESULT: 226 passed, 0 failed
+wave160-f2-guard exit=0 cond=--conditions=react-server WAVE160_F2: 77 passed, 0 failed
+wave157-e-guard exit=0 cond=none WAVE157_E_PASS
+wave159-mn2-guard exit=0 cond=none WAVE159_MN2_PASS
+stripe-webhook-events-guard exit=0 cond=--conditions=react-server  RESULT: 54 passed, 0 failed
+owner-resolution-guard exit=0 cond=none ✅ OWNER_RESOLUTION_PASS — every credited owner is a registered manager resolved for that call and recorded; a log wr
+doc-kernel-simulator exit=0 cond=none  DOC_KERNEL_PASS
+wave159-fj-guard exit=0 cond=none 40 passed, 0 failed · WAVE159_FJ_PASS
+wave159-qp-guard exit=0 cond=--conditions=react-server WAVE159_QP_PASS
+wave159-k3-guard exit=0 cond=none WAVE159_K3_PASS
+wave159-y9-guard exit=0 cond=none WAVE159_Y9_PASS
+migration-claim-guard exit=1 cond=none  ❌ MIGRATION_CLAIM_FAIL — a migration file's claim about itself is not true
+orphan-export-guard exit=1 cond=none  ❌ ORPHAN_EXPORT_FAIL
+wave159-qd-guard exit=0 cond=none WAVE159_QD_PASS
+wave159-c-guard exit=0 cond=none WAVE159_C_PASS
+wave159-b-guard exit=1 cond=none WAVE159_B_FAIL
+wave159-o-guard exit=1 cond=none FAILED:
+ui-wiring-census-guard exit=0 cond=none ✅ UI_WIRING_CENSUS_PASS
+subscription-acceptance-guard exit=0 cond=--conditions=react-server RESULT: 54 passed, 0 failed
+ledger-receipts-platform1-guard exit=0 cond=none ✅ LEDGER_RECEIPTS_PLATFORM1_PASS — every platform1 write leaves one receipt; no key turns a second save int
