@@ -1,5 +1,6 @@
 import { fromZonedTime } from "date-fns-tz"
-import { STATE_TO_IANA_TIMEZONE } from "@/lib/communication/call-compliance"
+// The state→zone table is loaded where it is used: its module is server-only, and a static import crashed every script that
+// loads this file through offer-bridge (test:parties-notify).
 import { SPLIT_STATE_ZONES } from "./split-state-zones"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -290,6 +291,7 @@ async function ensureTransactionDeadlines(
     return
   }
   const state = String(txn?.property_state ?? "").trim().toUpperCase()
+  const { STATE_TO_IANA_TIMEZONE } = await import("@/lib/communication/call-compliance")
   const stateZone = STATE_TO_IANA_TIMEZONE[state] ?? null
 
   const calRowsToInsert = DEADLINE_BEARING
