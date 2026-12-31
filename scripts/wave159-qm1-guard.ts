@@ -781,13 +781,24 @@ section("QZ10 · consent at send — a text or a call to the contact's SECOND li
   const dispatchSrc = stripComments(raw("lib/providers/dispatch.ts"))
   const voiceSrc = stripComments(raw("lib/voice/outbound-call-gates.ts"))
   const smsDoor = /checkSuppression\(\{\s*brokerageId:\s*params\.brokerageId,\s*contactId:\s*params\.contactId\s*\?\?\s*null,\s*email:\s*null,\s*phone:\s*params\.to\s*\?\?\s*null,\s*channel:\s*"sms"/
-  const voiceDoor = /checkSuppression\(\{\s*brokerageId:\s*ctx\.brokerageId,\s*contactId:\s*ctx\.contactId\s*\?\?\s*null,\s*email:\s*null,\s*phone:\s*ctx\.toNumber\s*\?\?\s*null,\s*channel:\s*"phone"/
+  // WORDING MOVED (LP1, one stop rule): the call door builds its question as `ask` and passes that. The rule is what reaches
+  // the gate — read the object checkSuppression is handed (inline or named) inside the pre-dial gate, key by key.
+  const voiceDoor = { test: (src: string): boolean => {
+    const at = src.indexOf("function runSuppressionGate")
+    const gate = at < 0 ? src : src.slice(at, src.indexOf("\n}\n", at) + 1 || undefined)
+    const arg = /checkSuppression\(\s*(\{[^{}]*\}|[A-Za-z_$][\w$]*)\s*\)/.exec(gate)?.[1]
+    if (!arg) return false
+    const ask = arg.startsWith("{") ? arg : new RegExp(`const\\s+${arg}\\s*=\\s*\\{[^{}]*\\}`).exec(gate)?.[0] ?? ""
+    return [/brokerageId:\s*ctx\.brokerageId\b/, /contactId:\s*ctx\.contactId\b/, /email:\s*null\b/, /phone:\s*ctx\.toNumber\b/, /channel:\s*"phone"/].every((pair) => pair.test(ask))
+  } }
   check("QZ10 POSITIVE — the text door (dispatchSms) and the call door (the pre-dial suppression gate) pass the destination number AND the contact id into the one gate (comment-stripped)",
     smsDoor.test(dispatchSrc) && voiceDoor.test(voiceSrc), { sms: smsDoor.test(dispatchSrc), voice: voiceDoor.test(voiceSrc) })
   check("POSITIVE CONTROL: the door finder sees a door that passes the number, and refuses one that passes none",
     smsDoor.test(`checkSuppression({\n brokerageId: params.brokerageId,\n contactId: params.contactId ?? null,\n email: null,\n phone: params.to ?? null,\n channel: "sms",`) &&
       !smsDoor.test(`checkSuppression({ brokerageId: params.brokerageId, contactId: params.contactId ?? null, email: null, phone: null, channel: "sms"`) &&
-      voiceDoor.test(`checkSuppression({ brokerageId: ctx.brokerageId, contactId: ctx.contactId ?? null, email: null, phone: ctx.toNumber ?? null, channel: "phone"`))
+      voiceDoor.test(`checkSuppression({ brokerageId: ctx.brokerageId, contactId: ctx.contactId ?? null, email: null, phone: ctx.toNumber ?? null, channel: "phone" })`))
+  const noContact = voiceSrc.replace(/(const ask = \{[^{}]*?)\s*contactId:\s*ctx\.contactId\s*\?\?\s*null,/, "$1")
+  check("POSITIVE CONTROL: a copy of the call door with the contact id dropped from `ask` is red", noContact !== voiceSrc && !voiceDoor.test(noContact))
 }
 
 // ═══ QZ09 · LEAD COUNTS ═════════════════════════════════════════════════════════════════════════════════════════════════════

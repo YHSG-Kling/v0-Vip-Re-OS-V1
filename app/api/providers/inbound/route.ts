@@ -94,7 +94,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   // A STOP keyed only by the number: texts and calls (THE ONE STOP RULE, opt-out-utils stopRequestChannels). False = not recorded.
   const numberKeyedStop = async (brokerageId: string): Promise<boolean> => {
-    const { addSuppression } = await import("@/lib/kernel/compliance/check-suppression")
     const read = detectOptOutIntent(inbound.text ?? "")
     // An e-mail or mail ask never touches the number; with no address on file a person records it.
     if (read.channel === "email" || read.channel === "direct_mail") {
@@ -106,11 +105,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       const { raiseStopToConfirm } = await import("@/lib/ai-isa/opt-out-writer")
       await raiseStopToConfirm(supabase as never, { brokerageId, subject: `number:${inbound.fromPhone}`, words: inbound.text ?? "", why: "unclear" })
     }
-    for (const channel of stopRequestChannels(inbound.text).filter((c): c is "sms" | "phone" => c === "sms" || c === "phone")) {
-      const r = await addSuppression({ brokerageId, phone: inbound.fromPhone as string, channel, reason: surface === "sms" ? "Replied STOP" : `Replied STOP (${surface})`, source: `${surface}_stop` }, { client: supabase as never, idempotent: true })
-      if (!r.suppressed) return false
-    }
-    return true
+    const channels = stopRequestChannels(inbound.text).filter((c): c is "sms" | "phone" => c === "sms" || c === "phone")
+    if (channels.length === 0) return true
+    // TOMBSTONE (wave 160 integration): the number-only suppression loop stood here; SURVIVOR lib/ai-isa/opt-out-writer.ts
+    // recordNumberStop, which also leaves the action-ledger row this loop did not.
+    const { recordNumberStop } = await import("@/lib/ai-isa/opt-out-writer")
+    return (await recordNumberStop(supabase as never, { brokerageId, phone: inbound.fromPhone as string, rawMessage: inbound.text ?? "", channels, texted: surface })).success
   }
 
   // ── Step 1b: Twilio per-number tenancy — the CALLED number IS the tenant ────

@@ -374,8 +374,10 @@ async function main() {
     const srcTag = openTag(html, /data-weekly-report-source/)
     check("C8 NEGATIVE (red at base) — the report's helper lines are 14 px (the why and the report's source line were 12 px grey)", /\btext-sm\b/.test(whyTag) && /\btext-sm\b/.test(srcTag) && !/\btext-xs\b/.test(whyTag + srcTag), [whyTag, srcTag])
     const CCraw = read("app/dashboard/coaching/coaching-dashboard-client.tsx").split("\n"), CPraw = read("app/dashboard/coaching/page.tsx").split("\n")
-    check("C9 POSITIVE the retrospective's cites on these two files still stand on their lines (test:wave159-za): client 751 next_plan.label; page 59 / 131 / 173",
-      (CCraw[750] ?? "").includes("weeklyReport.next_plan.label") && /getAgentWeeklyReport/.test(CPraw[58] ?? "") && /getBuyerCoaching/.test(CPraw[130] ?? "") && /listMyCoachingMoments/.test(CPraw[172] ?? ""))
+    // WORDING MOVED (F7 added one line to page.tsx): the page cites are 60 / 132 / 174.
+    const citesStand = (client: string[], page: string[]) => (client[750] ?? "").includes("weeklyReport.next_plan.label") && /getAgentWeeklyReport/.test(page[59] ?? "") && /getBuyerCoaching/.test(page[131] ?? "") && /listMyCoachingMoments/.test(page[173] ?? "")
+    check("C9 POSITIVE the retrospective's cites on these two files still stand on their lines (test:wave159-za): client 751 next_plan.label; page 60 / 132 / 174", citesStand(CCraw, CPraw))
+    check("C9 CONTROL a pin one line off is caught", !citesStand(CCraw, ["", ...CPraw]) && !citesStand(["", ...CCraw], CPraw))
   }
 
   // ═══ G. REGISTRATION ══════════════════════════════════════════════════════════════════════════════════════════════════
