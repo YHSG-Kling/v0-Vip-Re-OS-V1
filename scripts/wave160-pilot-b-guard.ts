@@ -397,12 +397,13 @@ async function s() {
   if (!existsSync(browser)) { process.stdout.write("  NOT MEASURED: no browser on this host (set REMOTION_BROWSER); the boxes were not checked\n"); return }
   const run = spawnSync(join(ROOT, "node_modules/.bin/tsx"), [join(ROOT, "scripts/wave160-pilot-b-safe-zone.ts")], { env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096", REMOTION_BROWSER: browser }, encoding: "utf8", maxBuffer: 1e8 })
   outroCheck((run.stdout ?? "").split("\n").filter((l) => l.startsWith("ELEMENTS ")).map((l) => JSON.parse(l.slice(9))))
-  const lines = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("SAFEBOX ")).map((l) => JSON.parse(l.slice(8)) as { id: string; frame: number; boxes: Array<{ text: string; top: number; bottom: number; left: number; right: number; demo: boolean }> })
-  // The offer beat holds the price, the action, the code and (a demo) its label. Any other words on that frame fail.
+  const lines = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("SAFEBOX ")).map((l) => JSON.parse(l.slice(8)) as { id: string; frame: number; boxes: Array<{ text: string; top: number; bottom: number; left: number; right: number; demo: boolean; caption?: boolean }> })
+  // The offer beat holds the price, the action, the code, (a demo) its label and the spoken-word captions, which run
+  // the whole narration window (test:video-duration-model). Any other words on that frame fail.
   const elements = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("ELEMENTS ")).map((l) => JSON.parse(l.slice(9)) as { id: string; placement: string; frame: number; duration: number; elements: OutroEl[] })
   for (const e of elements.filter((x) => x.frame === x.duration - 150)) {
     const stray = lines.filter((l) => l.id === e.id && l.frame === e.frame && ((l as any).wide ? "landscape_16x9" : (l as any).square ? "square_1x1" : "vertical_9x16") === e.placement)
-      .flatMap((l) => l.boxes.filter((b) => !b.demo && b.text !== "LOGO" && !e.elements.some((x) => x.text.includes(b.text))).map((b) => b.text))
+      .flatMap((l) => l.boxes.filter((b) => !b.demo && !b.caption && b.text !== "LOGO" && !e.elements.some((x) => x.text.includes(b.text))).map((b) => b.text))
     check(`${e.id} ${e.placement}: nothing else is written on the offer beat`, stray.length === 0, stray.slice(0, 4))
   }
   const { DELIVERY_RENDER_OPTIONS } = await import("../lib/video/stitch-graph")
@@ -523,8 +524,33 @@ async function sectionT() {
   check("source: both routes speak it", ["render-just-listed", "render-newsletter-video"].every((r) => /supplied \?\? await/.test(src(`app/api/internal/remotion/${r}/route.ts`))))
 }
 
-const SECTIONS: Record<string, () => Promise<void>> = { d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
+/** One end card everywhere; the paid cut holds 2 s; nothing sits mid-frame. */
+async function x() {
+  process.stdout.write("\n[x] one end card, its 2 s ad variant, no mid-frame badge\n")
+  const code = (rel: string) => stripComments(readFileSync(join(ROOT, rel), "utf8"))
+  const reels = ["AffordabilitySnapshot", "AgentExplainer", "AgentTalkingHead", "CMA", "ComingSoon", "EquityReport", "ExplainerAnim", "JustListed", "JustListedReelHorizontal", "JustListedReelSquare", "JustSoldReelSquare", "MarketUpdate", "NeighborhoodSpotlight", "OpenHouseAnnounce", "Testimonial", "PhotoWalkthrough", "TeammateExplainer", "PartnersMeeting", "MemoryVideo"]
+    .map((n) => `remotion/${/Reel/.test(n) ? n : `${n}Reel`}.tsx`).concat("remotion/NewsletterDigestVideo.tsx")
+  const own = reels.filter((f) => !/<EndCard\b/.test(code(f)) || /<QrOutroBadge\b/.test(code(f)))
+  check(`all ${reels.length} reels close on the one EndCard and type no outro of their own`, own.length === 0, own)
+  const mid = ["remotion/JustListedReel.tsx", "remotion/PhotoWalkthroughReel.tsx"].filter((f) => /<EqualHousingMark\b/.test(code(f)))
+  check("the tour reels carry no mid-frame Equal Housing badge (the end card's band carries it)", mid.length === 0, mid)
+  const { planPlacementSet } = await import("../lib/video/media-variant-contract")
+  const { compositionBookends, adTrimFrames } = await import("../lib/video/duration-model")
+  const brand = { brokerageName: "Harborline Realty (Sample)", licenseLine: "License SAMPLE-000", showEhoMark: true }
+  const plan = (id: string) => planPlacementSet({ compositionId: id, inputProps: { captionScript: "Book your private tour.", hook: "See inside this home" }, brand } as any) as any
+  const ad = plan("JustListedReel")
+  check("planPlacementSet accepts the listing reel's ad variant: 2 s end card, every job marked adCut", ad.ok && ad.brandOutroSeconds <= 2 && ad.jobs.length === 4 && ad.jobs.every((j: any) => j.inputProps?.adCut === true), ad.refused)
+  check("the organic video keeps the 4 s end card", compositionBookends("JustListedReel").outroFrames === 120 && adTrimFrames("JustListedReel", {}) === 0)
+  const long = plan("ProductPromoReel")
+  check("a composition without the ad variant is still refused", !long.ok && long.jobs.length === 0 && long.refused.some((r: string) => /end card runs 4s/.test(r)), long.refused)
+  const card = code("remotion/components/EndCard.tsx")
+  check("the ad card drops the agent row, the action and the code", /!mlsClean && !ad && \(/.test(card))
+}
+
+const SECTIONS: Record<string, () => Promise<void>> = { x, d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["x", "lib/video/media-variant-contract.ts", "compositionBookends(master.compositionId, { adCut: true })", "compositionBookends(master.compositionId)"],
+  ["x", "remotion/MarketUpdateReel.tsx", "<EndCard\n", "<QrOutroBadge\n"],
   ["t", "lib/voice/spoken-values.ts", ".replace(/\\bDM me\\b/g, \"message me\")", ""],
   ["d", "lib/social/publisher.ts", "return { success: false, platform, error: DEMO_PUBLISH_REFUSAL }", "void DEMO_PUBLISH_REFUSAL"],
   ["r", "lib/remotion/music-filter-graph.ts", "const gainDb = limited ? wanted : capped", "const gainDb = capped"],
