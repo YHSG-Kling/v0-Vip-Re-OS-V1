@@ -1,0 +1,79 @@
+
+> vip-smart-real-estate-os@0.0.0 test:wave159-tf
+> tsx scripts/wave159-tf-guard.ts
+
+WAVE 159 ROUND QZ — FIX LANE TF GUARD  root: worktree
+
+═══ T · telephone-settings: one statement of where Connect stands, no nested boxes, one overage sentence, one row per owner ═══
+  PASS  T0 POSITIVE CONTROL — the finders see an env-var name, an API route and the word "unavailable", and pass plain copy
+  PASS  T1 NEGATIVE (red at base: the intro promised "connect a Twilio account of your own below" over a notice saying that step is not finished) — while Connect cannot start, the intro promises no button, names the default, and never calls Connect unavailable
+  PASS  T1 NEGATIVE — once Connect can start, the intro offers it ("You can connect a Twilio account of your own below")
+  PASS  T2 NEGATIVE (red at base: three hard-coded intros, none reading the Connect state) — the page's intro is that rule, fed whether Connect can start; the card is drawn bare inside the page's own section
+  PASS  T2 POSITIVE (SD A6 kept) — the other text providers still sit behind one disclosure
+  PASS  T3 NEGATIVE (red at base: the column held the card's box, an amber box inside it and a box per account) — on Settings the card draws no box of its own, the not-set-up notice is a ruled line, and the account's billing rows open on demand
+  PASS  T3 NEGATIVE — while Connect cannot start, nothing on the card tells the person to "Connect a Twilio account" (no command over the notice)
+  PASS  T4 POSITIVE CONTROL — on the admin page (not bare) with Connect configured, the card is a Card and offers the Connect button
+  PASS  T4 NEGATIVE — a connected account's rows (payer, sender, registration) are open, since they are what the person manages
+  PASS  T5 owner ruling — no render of the card calls Connect unavailable or prints developer setup text
+  PASS  T6 NEGATIVE (red at base: "beyond that they're metered overage" on one page, "no price set, so none can be bought" on the other) — ONE sentence, read from the plan's overage price
+  PASS  T6 POSITIVE CONTROL — the overage finder sees the old wording
+  PASS  T6 NEGATIVE — both phone pages speak that sentence: Phone & ISA Voice twice (search, auto-provision), the Website and telephone board once, from the allowance's own price
+  PASS  T7 POSITIVE CONTROL — the board renders on both trees from buildPresenceBoard (it names Ava Agent and the Brokerage)
+  PASS  T8 NEGATIVE (red at base: twelve full cards, each repeating every line's next step) — offices, teams and agents are ONE row each in one list, not a card per owner
+  PASS  T8 NEGATIVE — before anything is opened, each agent's row shows exactly ONE next step, the required one (never the optional domain); the rest sits under that row's Details
+  PASS  T8 NEGATIVE — and nothing is lost: every line's next step is still in that row's markup (inside its Details)
+  PASS  T9 POSITIVE (NOT A DEFECT evidence for "the settings tab strip is cut off at AI") — the phone strip scrolls sideways, fades at its edge and centres the lit section
+
+═══ A · campaigns-ads: tabs that are the cards' badges and sum to All, spend to the cent, the reason Approve is off, full copy ═══
+  PASS  A0 POSITIVE CONTROL — the rule the tabs follow: a live campaign on an account that is not connected carries the badge "Account disconnected"; on a confirmed account it carries none
+  PASS  A0 POSITIVE CONTROL (the CTA label formatter, lane TF's shared piece) — provider tokens read as words, plain text passes through
+  PASS  A1 NEGATIVE (red at base: "All (5)" over tabs adding to 4, and no Ended tab) — every campaign is in exactly one tab, so the tabs add up to All, and Ended has its own
+  PASS  A2 NEGATIVE (red at base: "Live (2)" counted two cards marked "Account disconnected") — a campaign whose account is not connected is counted under the badge its card shows, never as Live
+  PASS  A2 NEGATIVE — on a confirmed account a running campaign is Live; empty tabs are left out, except the one selected
+  PASS  A3 NEGATIVE (red at base: "$207.9 spent") — spend is to the cent, in the KPI row's own format
+  PASS  A4 NEGATIVE — the Ads Manager draws its tabs, its filter and its spend from those rules (no per-status count of its own, no bare toLocaleString spend)
+  PASS  A5 NEGATIVE (red at base: a disabled Approve with a hover-only reason) — the reason is on the screen, tied to the button
+  PASS  A6 NEGATIVE (red at base: approved copy cut at two lines) — the whole ad copy is shown
+  PASS  A7 NEGATIVE (red at base: variations in a fixed 3-column grid leaving the right third empty; a tab alone on a second row at 390) — variations fill the width and the tabs are an even grid on a phone
+  PASS  A8 POSITIVE CONTROL — the launch path is untouched: a platform counts as connected only on a CONFIRMED connection, and Launch still goes through launchAdCampaign (its server-side precheck)
+  PASS  A9 POSITIVE CONTROL — the Ads Manager renders on both trees (it lists the five campaigns and the All tab)
+  PASS  A9 NEGATIVE (rendered; red at base: Draft 1 + Approved 0 + Live 2 + Paused 1 under All (5), no Ended) — the drawn tabs add up to All, Ended is one of them, and nothing on a disconnected account is counted Live
+  PASS  A10 NEGATIVE (rendered; red at base: "$207.9 spent", a disabled Approve with no reason, the copy cut at two lines) — spend to the cent, the reason under Approve, the whole ad copy
+
+═══ O · onboarding: a day-1 agent is not stalled, the summary adds up, rows open the agent, one progress door ═══
+  PASS  O1 POSITIVE CONTROL — the stall rule still fires: no step and no start on record is stalled (a person looks); last step 8 days ago is stalled; 1 day ago is not
+  PASS  O2 NEGATIVE (red at base: "day 1 · stalled, no step completed yet") — before any step, idle is measured from the start date: started today is not stalled, started 10 days ago is
+  PASS  O3 NEGATIVE (red at base: "7 agents onboarding · 7 complete") — the summary's parts are disjoint and add up: finished + in progress (+ paused) = agents
+  PASS  O4 POSITIVE CONTROL — with records, the roster renders both agents (the finder is not blind to rows)
+  PASS  O4 NEGATIVE (red at base: a day-1 agent read "stalled" and was counted stalled) — the day-1 agent reads "started", and nothing on the page says stalled
+  PASS  O5 NEGATIVE (red at base: rows showed only percent and day) — a finished agent's row says when they finished and started; the summary's parts add up
+  PASS  O6 NEGATIVE (red at base: rows were plain text under a primary "See agent onboarding progress") — each row opens that agent's record, and the full table is one secondary door
+  PASS  O7 NEGATIVE (red at base: the right side of the page was blank at 1440) — the roster sits beside what it adds up to (average progress, finished this month, days to finish)
+
+═══ C · communications: an enrollment with every step sent is Completed, unread tone is one line, Reply is secondary, the page names itself ═══
+  PASS  C1 POSITIVE CONTROL — an enrollment with steps left still offers Pause (the finder sees the control it removes)
+  PASS  C1 NEGATIVE (red at base: "Step 3 of 3 · 100%" beside "active", Pause and Skip, counted in "N active") — every step sent reads Completed, offers no Pause or Skip, and is not counted active
+  PASS  C2 POSITIVE CONTROL — read messages are listed with their tone (the finder sees rows)
+  PASS  C2 NEGATIVE (red at base: three "—" tiles, then the two Response Pressure messages again, each "Tone not analyzed") — with no message read for tone the card is one line: no tiles, no list
+  PASS  C3 NEGATIVE — with some read, only the read ones are listed and the rest are counted once
+  PASS  C4 NEGATIVE (red at base: a dark primary Reply on every row competing with "New Message") — Reply is the secondary style
+  PASS  C5 NEGATIVE (red at base: no heading in the body, and the title "Communications OS") — the page names itself in words a person uses, in its menu, its title and its body
+  PASS  C6 NEGATIVE / FIXTURE (red at base: an ACTIVE enrollment at 3 of 3 sent — a state the executor never leaves; current_step is the last step SENT) — every active fixture enrollment has a step left to send
+
+═══ I · intelligence: two columns, no duplicate exception, the high-priority cards marked, one bordered Investigate ═══
+  PASS  I1 POSITIVE CONTROL — a label that says something the title does not is printed in words (SA G5's case)
+  PASS  I1 NEGATIVE (red at base: "Offer imminent" then "Offer imminent within 7 days") — a label that only repeats the title says when instead
+  PASS  I2 NEGATIVE (red at base: a ghost button nested inside a link — no visible boundary, a button inside an anchor) — Investigate is ONE anchor drawn as a bordered button
+  PASS  I3 NEGATIVE (red at base: "2 high priority" naming no card) — the two high-priority cards carry the mark, first, and the count is theirs
+  PASS  I4 POSITIVE CONTROL — after a check, no pattern reads as the all-clear
+  PASS  I4 NEGATIVE (red at base: the green all-clear for a brokerage the detector never reviewed) — "Not checked yet" / "could not be read", never the all-clear
+  PASS  I5 POSITIVE CONTROL — the overview renders on both trees (it lists the patterns and the month's top agent)
+  PASS  I5 NEGATIVE (red at base: the first high-confidence card repeated as an "Exception Patterns" item labelled "0m ago") — no duplicate exception card
+  PASS  I6 NEGATIVE (red at base: three columns ending at ~540, ~985 and far below) — two columns, the patterns wide on the left; still one column below lg, children may shrink (SA G8)
+  PASS  I6 NEGATIVE — the high-priority filter and the marks are the page's one verdict (no second confidence rule in the client)
+
+58 passed, 0 failed · WAVE159_TF_PASS
+BLIND SPOTS: rendered under react-dom/server — no browser, so widths (390/1440), wrapping, scrolling and overlap are judged
+  from classes, not measured; the Ads Manager client (2,400+ lines, server actions) is judged from comment-blanked source,
+  its rules through their exports; the onboarding page runs on a fake database (reads only); <details> content is in the
+  markup whether open or not, so "before anything is opened" removes <details> blocks from the markup (closedView).

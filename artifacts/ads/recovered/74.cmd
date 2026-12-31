@@ -1,0 +1,1 @@
+cd /tmp/claude-0/s/693151051605/scratchpad/lanes/ads; pgrep -af backup-loop | head -2; cat lib/ads/ad-manager.ts
