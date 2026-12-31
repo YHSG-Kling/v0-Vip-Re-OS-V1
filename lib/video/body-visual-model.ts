@@ -1642,6 +1642,21 @@ export function pipCornerStyle(width: number, height: number, corner: PipCorner,
   }
 }
 
+// THE NARRATOR (owner, 2026-12-31): a circle at the BOTTOM. 9:16 bottom-left (the platform's action buttons run up the
+// right side), square and landscape bottom-right. Captions keep to the other side of it (narratorKeepout).
+export const narratorCorner = (width: number, height: number): PipCorner => (height / width >= 1.7 ? "bottom-left" : "bottom-right")
+
+/** A keyed head-and-shoulders needs more room than a cropped face ring. */
+export const narratorBoxSize = (size: number, keyed: boolean): number => (keyed ? Math.round(size * 1.6) : size)
+
+/** The side insets a caption band keeps so it never runs under the narrator circle. PURE. */
+export function narratorKeepout(width: number, height: number, boxSize: number): { left: number; right: number } {
+  const s = safeInsets(width, height), gap = Math.round(Math.min(width, height) * 0.025)
+  return narratorCorner(width, height) === "bottom-left"
+    ? { left: s.left + boxSize + gap, right: Math.ceil(width * 0.15) }
+    : { left: s.left, right: s.right + boxSize + gap }
+}
+
 /** True when a box at these offsets sits wholly inside the frame's safe area. */
 export function insideSafeArea(width: number, height: number, box: { top?: number; bottom?: number; left?: number; right?: number; width: number; height: number }): boolean {
   const s = safeInsets(width, height)
