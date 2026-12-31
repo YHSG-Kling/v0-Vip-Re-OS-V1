@@ -26,8 +26,8 @@
  * commission time in lib/video/avatar-explainer). This composition trusts
  * what it is handed and never redrafts.
  */
+import { AvatarPIP } from "./components/AvatarPIP"
 import React from "react"
-import { Video } from "@remotion/media"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
 import { compositionBookends } from "../lib/video/duration-model"
@@ -53,6 +53,8 @@ export interface TeammateExplainerReelProps {
   avatarVideoUrl: string | null
   /** Static photo fallback when no avatar clip is available. */
   agentPhotoUrl: string | null
+  avatarVideoTransparent?: boolean | null
+  avatarDurationSeconds?: number | null
   /** Tracked outro QR (lib/video/video-qr). Default-off: absent → no badge. */
   qrCodeDataUrl?: string | null
   qrCaption?: string
@@ -142,7 +144,10 @@ const AvatarBody: React.FC<{
   agentName: string
   title: string
   brand: TeammateExplainerReelProps["brand"]
-}> = ({ avatarVideoUrl, agentPhotoUrl, agentName, title, brand }) => {
+  frames: number
+  avatarVideoTransparent?: boolean | null
+  avatarDurationSeconds?: number | null
+}> = ({ avatarVideoUrl, agentPhotoUrl, agentName, title, brand, frames, avatarVideoTransparent, avatarDurationSeconds }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
   // Wave 89 — the watermark sits inside the frame's safe insets (it was a typed 40 px corner).
@@ -151,11 +156,10 @@ const AvatarBody: React.FC<{
   return (
     <AbsoluteFill style={{ backgroundColor: brand.primaryColor }}>
       {avatarVideoUrl ? (
-        <Video
-          objectFit="cover"
-          src={avatarVideoUrl}
-          style={{ width: "100%", height: "100%", opacity: fadeIn }}
-        />
+        <AbsoluteFill style={{ opacity: fadeIn }}>
+          <AvatarPIP {...{ avatarVideoUrl, agentPhotoUrl, agentName, avatarVideoTransparent, avatarDurationSeconds }}
+            accentColor={brand.accentColor} primaryColor={brand.primaryColor} box={{ top: 0, left: 0, width, height }} startFrame={0} endFrame={frames} />
+        </AbsoluteFill>
       ) : agentPhotoUrl ? (
         // Honest fallback frame — the avatar clip has not been wired in.
         <AbsoluteFill style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 72, opacity: fadeIn }}>
@@ -216,7 +220,7 @@ const OutroCard: React.FC<{
 )
 
 export const TeammateExplainerReel: React.FC<TeammateExplainerReelProps> = ({
-  eyebrow, title, ctaLabel, agentName, avatarVideoUrl, agentPhotoUrl,
+  eyebrow, title, ctaLabel, agentName, avatarVideoUrl, agentPhotoUrl, avatarVideoTransparent, avatarDurationSeconds,
   qrCodeDataUrl, qrCaption, mlsClean, brand, captionsCues, captionScript, presenter,
 }) => {
   const { durationInFrames } = useVideoConfig()
@@ -233,6 +237,9 @@ export const TeammateExplainerReel: React.FC<TeammateExplainerReelProps> = ({
       <Sequence from={INTRO} durationInFrames={BODY}>
         <AvatarBody
           avatarVideoUrl={avatarVideoUrl}
+          frames={BODY}
+          avatarVideoTransparent={avatarVideoTransparent}
+          avatarDurationSeconds={avatarDurationSeconds}
           agentPhotoUrl={agentPhotoUrl}
           agentName={agentName}
           title={title}

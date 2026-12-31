@@ -690,16 +690,16 @@ console.log("\n[24 · AVATAR CLIP LENGTH PLUMBING — the presenter fades before
   // AgentTalkingHeadReel's single-window avatarFadeOutFrame call already
   // proves in scripts/video-assembly-simulator.ts's avatarSection()).
   const reel = src("remotion/PartnersMeetingReel.tsx")
-  check("PartnersMeetingReel imports avatarFadeOutFrame (the single-window fade — this composition mounts ONE continuous avatar <Video>, not per-card windows like MarketUpdateReel)",
-    reel.includes('import { avatarFadeOutFrame } from "../lib/video/script-structure"'))
-  check("the composition computes avatarFadeStart from avatarDurationSeconds over the WHOLE presenter window (cardTotal + ASK), not a per-card slice",
-    /avatarFadeOutFrame\(avatarDurationSeconds,\s*presenterWindowFrames,\s*fps\)/.test(reel))
-  check("the presenter <AvatarPIP> receives the computed opacity (fades out, never freezes on the last real frame)",
-    /<AvatarPIP[\s\S]{0,200}opacity=\{avatarOpacity\}/.test(reel))
-  check("the local AvatarPIP applies opacity to the <Video> element itself (not just accepted and dropped)",
-    /<Video src=\{avatarVideoUrl\}[\s\S]{0,120}opacity\s*\}/.test(reel))
-  check("no measurement (undefined) still renders full opacity — additive/opt-in, same contract as avatarPipWindowFade elsewhere",
-    /avatarOpacity = avatarFadeStart != null[\s\S]{0,300}:\s*1/.test(reel))
+  // Wave 160: the private PIP merged onto remotion/components/AvatarPIP.tsx; the same rule is held there.
+  const pip = src("remotion/components/AvatarPIP.tsx")
+  check("PartnersMeetingReel mounts the shared AvatarPIP and keeps no private copy",
+    reel.includes('import { AvatarPIP } from "./components/AvatarPIP"') && !/const AvatarPIP/.test(reel))
+  check("its one presenter mount is faded over the WHOLE presenter window (cardTotal + ASK), from avatarDurationSeconds",
+    /<AvatarPIP[\s\S]{0,400}?endFrame=\{presenterWindowFrames\}[\s\S]{0,80}?avatarDurationSeconds=\{avatarDurationSeconds\}/.test(reel))
+  check("AvatarPIP computes the fade from the measured clip and applies it to the <Video> (never a frozen last frame)",
+    /avatarPipWindowFade\(avatarDurationSeconds, startFrame, endFrame, fps\)/.test(pip) && /<Video src=\{avatarVideoUrl\}[\s\S]{0,200}?opacity\s*\}/.test(pip))
+  check("no measurement (undefined) still renders full opacity — additive/opt-in",
+    /const opacity = fadeFrame != null[\s\S]{0,250}?: 1/.test(pip))
 
   // SOURCE-SCAN: the producer measures the REHOSTED clip (not the vendor's
   // expiring signed URL) and never blocks the meeting on a failed probe.

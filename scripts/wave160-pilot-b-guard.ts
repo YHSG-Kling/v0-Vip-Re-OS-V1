@@ -555,8 +555,28 @@ async function x() {
   check("the ad card drops the agent row, the action and the code", /!mlsClean && !ad && \(/.test(card))
 }
 
-const SECTIONS: Record<string, () => Promise<void>> = { x, d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
+/** The narrator circle: at the bottom, on its own side, never over words (rendered at 9:16, 1:1 and 16:9). */
+async function y() {
+  process.stdout.write("\n[y] the narrator circle at the bottom, clear of every word, at all three shapes\n")
+  type Box = { left: number; right: number; top: number; bottom: number }
+  const overlaps = (a: Box, b: Box) => a.left < b.right - 0.002 && a.right > b.left + 0.002 && a.top < b.bottom - 0.002 && a.bottom > b.top + 0.002
+  check("CONTROL: a planted caption over the circle is caught, and one beside it is not", overlaps({ left: 0.06, right: 0.3, top: 0.5, bottom: 0.65 }, { left: 0.2, right: 0.8, top: 0.6, bottom: 0.63 }) && !overlaps({ left: 0.06, right: 0.3, top: 0.5, bottom: 0.65 }, { left: 0.34, right: 0.8, top: 0.6, bottom: 0.63 }))
+  const { narratorCorner } = await import("../lib/video/body-visual-model")
+  check("9:16 puts the circle bottom-left; square and landscape bottom-right", narratorCorner(1080, 1920) === "bottom-left" && narratorCorner(1080, 1080) === "bottom-right" && narratorCorner(1920, 1080) === "bottom-right")
+  const browser = process.env.REMOTION_BROWSER ?? "/opt/pw-browsers/chromium"
+  if (!existsSync(browser)) { process.stdout.write("  NOT MEASURED: no browser on this host (set REMOTION_BROWSER)\n"); return }
+  const run = spawnSync(join(ROOT, "node_modules/.bin/tsx"), [join(ROOT, "scripts/wave160-pilot-b-narrator-proof.ts")], { env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096", REMOTION_BROWSER: browser }, encoding: "utf8", maxBuffer: 1e8 })
+  const rows = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("PIP ")).map((l) => JSON.parse(l.slice(4)) as { id: string; placement: string; keyed: boolean; width: number; narrator: Box | null; boxes: Array<Box & { text: string }>; behind: number[] | null })
+  check("18 renders measured (5 reels, 3 shapes, and the ringed circle on one)", rows.length === 18, (run.stderr ?? "").slice(-300))
+  const hits = rows.flatMap((r) => !r.narrator ? [`${r.id} ${r.placement}: no circle`] : r.boxes.filter((b) => b.text !== "LOGO" && b.text !== "J" && overlaps(r.narrator!, { ...b, left: b.left / r.width, right: b.right / r.width })).map((b) => `${r.id} ${r.placement}: ${b.text.slice(0, 30)}`))
+  check("no caption, chip, figure or disclosure line runs under the circle", rows.length > 0 && hits.length === 0, hits.slice(0, 6))
+  const black = rows.filter((r) => r.keyed && (!r.behind || r.behind.every((v) => v < 3))).map((r) => `${r.id} ${r.placement}`)
+  check("behind a keyed presenter is the composition, not black (VP9 alpha under gl swangle)", rows.length > 0 && black.length === 0, black)
+}
+
+const SECTIONS: Record<string, () => Promise<void>> = { y, x, d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["y", "lib/video/body-visual-model.ts", '(height / width >= 1.7 ? "bottom-left" : "bottom-right")', '(height / width >= 1.7 ? "top-left" : "bottom-right")'],
   ["x", "lib/video/duration-model.ts", "return (plan.durationInFrames - adTrimFrames(composition.composition_id, props)) / Math.max(1, plan.fps)", "return plan.durationInFrames / Math.max(1, plan.fps)"],
   ["x", "app/api/internal/remotion/render-just-listed/route.ts", "musicAfterStitch: hybrid && !demo,", "musicAfterStitch: hybrid,"],
   ["x", "lib/remotion/music-filter-graph.ts", "if (measured.truePeakDbtp > m.truePeakDbtp) return", "if (false) return"],
