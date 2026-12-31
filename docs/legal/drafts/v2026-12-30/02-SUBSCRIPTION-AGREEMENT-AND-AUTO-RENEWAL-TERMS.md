@@ -1,8 +1,10 @@
 # Subscription Agreement and Automatic Renewal Terms
 
-Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-02-R2 · Document key: `subscription_agreement` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
+Version: v2026-12-31 (a revision within the v2026-12-30 set) · Document ID: VIP-LEGAL-W159-SUB-02-R3 · Document key: `subscription_agreement` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
 
 **Status.** CLEARED WORDING — HELD for the owner's approval record (index §4 step 5). Not binding until that record exists: `lib/legal/subscription-agreement.ts::legalDocumentBinding` binds a version only when an approved, active `platform_contract_templates` row of type `subscription_agreement` records this exact text, its version label and its fingerprint. That approval type already exists (m481 / m959), so no schema change is needed. Release gate G159-R3 is NOT MET until the record exists.
+
+**Revision.** R3, 2026-12-31: §3 now says what happens to the annual reminder when the first notice is late (it comes before the moved charge date) and when its window is missed (billing staff are told, and the first notice is the notice for that renewal). The rest of the text is R2's.
 
 **Revision.** R2, 2026-12-30: counsel wording cleared by owner-directed legal review, from R1 (v2026-12-29). Every change and the authority for it is in `docs/legal/drafts/v2026-12-30/00-CLEARANCE-MEMO.md` (part A, document 02). Main changes: a second annual reminder inside the New York window, a monthly notice before every charge that also serves as the yearly reminder, a 30-day price-change notice, the save offer beside a cancel button that stays on screen, consent records kept for the California period, prices left to the catalog (owner decision D7), and the owner's no-deletion-clock ruling in place of a deletion period.
 
@@ -39,7 +41,7 @@ It meets the federal Restore Online Shoppers' Confidence Act and the strictest s
 ## Public text
 
 <!-- PUBLIC TEXT BEGIN -->
-Version v2026-12-30. Effective date: [[EFFECTIVE_DATE]].
+Version v2026-12-31. Effective date: [[EFFECTIVE_DATE]].
 
 ### 1. What you are buying
 
@@ -79,7 +81,7 @@ We keep the record of your consent to these terms for at least three years, or f
 **Notices before each renewal:**
 
 - **Monthly plan.** A renewal notice at least 7 days before each charge. It gives your plan, the amount, how often you are charged, the charge date and how to cancel, so it is also your yearly reminder of these terms.
-- **Annual plan.** Two notices: the first at least 30 days before the renewal date, and a reminder between 30 and 15 days before it.
+- **Annual plan.** Two notices: the first at least 30 days before the renewal date, and a reminder between 30 and 15 days before it. If the first notice is late, the charge date moves (see below) and the reminder comes between 30 and 15 days before the new charge date. If we cannot send the reminder in its window, for example while a payment is failing, our billing staff are told, and the first notice is the notice for that renewal.
 
 We send these notices by email to the people on your account who manage billing. A notice counts from the time it is sent.
 
@@ -152,7 +154,7 @@ Where the law of your state gives you more protection for automatic renewals or 
 | PL-02-03 | §3 the receipt records the exact renewal sentence; consent records kept for at least 3 years, or 1 year after the end | `app/actions/public/tos-acceptance.ts::recordTosAcceptanceAction` | `compliance_officer` | Present — receipts are append-only (m1408) and never deleted on a timer |
 | PL-02-04 | §3 confirmation email with the plan, amount, cadence, next charge date, automatic renewal and how to cancel; exact amounts; dates in the business's time zone; usage wording; no estimated amount | `lib/billing/stripe-subscription-ops.ts::sendSubscriptionConfirmation`, `::chargeNoticeEmail`, `::judgeRenewalCharge`, `::noticeWhen` | `finance_manager` | Present — SIMULATED (a simulated payment processor; wave 160 LP2 guard 9) |
 | PL-02-05 | §3 the 7-day monthly notice before every charge (also the yearly reminder), the first annual notice, counted from sending, and the hold when the annual notice or a price-change notice is late | `lib/billing/stripe-subscription-ops.ts::runSubscriptionLifecycleSweep`, `::guardRenewal` | `finance_manager` | Present — SIMULATED (wave 160 LP2 guard 9); a notice counts from the time it is sent, as §3 now says |
-| PL-02-06 | §3 the second annual reminder, 30 to 15 days before the renewal | `lib/billing/stripe-subscription-ops.ts::planSecondAnnualNotice` and `::sendSecondAnnualNotice` (string B-02, built 2026-12-30) | `finance_manager` | Present — SIMULATED (wave 160 LP2 guard 9t-6a to 9t-6d: the window, sent once after an on-time first notice, none after a late one, the missed window told once); sent on the same rail as the first notice |
+| PL-02-06 | §3 the second annual reminder, 30 to 15 days before the renewal, or before the moved charge date; billing staff told when its window closes without one | `lib/billing/stripe-subscription-ops.ts::planLifecycleReminder` (its `"second"` branch), `::sendSecondAnnualNotice` and `::heldSecondNotice` (string B-02, built 2026-12-30, widened 2026-12-31) | `finance_manager` | Present — SIMULATED (wave 160 LP2 guard 9t-6a to 9t-6d and 9t-6i: the window, sent once after an on-time first notice; after a late one, sent once against the moved date and stating it; the missed window told once, a failing payment included); sent on the same rail as the first notice |
 | PL-02-07 | §4 price-change notice 30 days before, and the hold when it is late; a new version applies only once accepted | `lib/billing/stripe-subscription-ops.ts::guardRenewal` (`PRICE_CHANGE_NOTICE_DAYS`, string B-03, built 2026-12-30); acceptance receipts per version (`lib/legal/subscription-agreement.ts::readLegalReceipts`) | `finance_manager` | Present — SIMULATED (wave 160 LP2 guard 9t-6e and 9t-6f: held at a 7.5-day notice and released 30 days after it; the same price is not held; and 9w); receipts per version, and none taken before the approval counts after it (wave159-l guard section O2) |
 | PL-02-08 | §5 online cancellation; the button that finishes canceling beside the save offer; the cancellation confirmed by email | `app/settings/billing/current-plan-card.tsx` (string B-04, built 2026-12-30), `app/actions/billing.ts::cancelSubscription`, `lib/billing/stripe-subscription-ops.ts::sendCancellationConfirmation` | `finance_manager` | Present — RENDERED-OPENED is pending (the dialog was not rendered in this lane); the email is SIMULATED (wave 160 LP2 guard 9t-6g and 9t-6h: once, and held when no end date is recorded) |
 | PL-02-09 | §6 failed payments, grace and dunning | `lib/billing/past-due-clock.ts` and `lib/billing/dunning.ts` | `finance_manager` | Present |

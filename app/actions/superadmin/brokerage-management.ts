@@ -1219,7 +1219,7 @@ export async function reactivateBrokerageAction(brokerageId: string): Promise<{ 
 export async function cancelBrokerageAction(params: {
   brokerageId: string
   reason:      string
-}): Promise<{ ok: boolean; error?: string; stripeApplied?: boolean; stripeError?: string ; aiEntitlementCancelError?: string | null }> {
+}): Promise<{ ok: boolean; error?: string; stripeApplied?: boolean; stripeError?: string ; aiEntitlementCancelError?: string | null; cancellationEmails?: number }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
   // QZ06 STEP-UP: a sensitive platform write needs a fresh sign-in or a second factor (lib/auth/platform-guard.ts:requirePlatformStepUp).
@@ -1259,10 +1259,12 @@ export async function cancelBrokerageAction(params: {
   // and pauseSubscriptionAction below already surfaced this; the three that did
   // not were tier-change, reactivate and — most expensively — cancel.
   let stripeError: string | undefined
+  const renewalStopped = new Set<string>() // subscriptions whose next charge Stripe stopped, or that Stripe never charges
   for (const s of (subs ?? []) as any[]) {
     const r = await stripeCancelAtPeriodEnd(s.stripe_subscription_id)
     if (r.applied) stripeApplied = true
     if (r.error) stripeError = r.error
+    if (r.applied || r.skipped) renewalStopped.add(s.id)
   }
   // THE PAYWALL WRITE. This is the line the silent-write guard's header is
   // about: a cancelled tenant whose subscription row keeps its old status is a
@@ -1303,6 +1305,26 @@ export async function cancelBrokerageAction(params: {
   const aiCancel = await deactivateAiSubscriptionTier(svc, { brokerageId: params.brokerageId })
   const aiEntitlementCancelError = aiCancel.status === "refused" ? aiCancel.detail : null
 
+  // 02 §5 (legal r3, WIRED BY THIS CHANGE): a cancellation staff make is confirmed by email on the tenant door's rail
+  // (sendCancellationConfirmation: once per subscription and end date, the billing contacts, platform billing told when it cannot
+  // go). Access ends NOW — the rows above are closed. Sent only where the renewal is stopped: while the Stripe call failed, an
+  // email saying nothing more will be charged would not be true. Best-effort: the cancellation already stands.
+  let cancellationEmails = 0
+  {
+    const { sendCancellationConfirmation } = await import("@/lib/billing/stripe-subscription-ops")
+    const endsAt = new Date().toISOString()
+    for (const s of (subs ?? []) as Array<{ id: string }>) {
+      if (!renewalStopped.has(s.id)) continue
+      try {
+        const c = await sendCancellationConfirmation(svc, { id: s.id, brokerage_id: params.brokerageId }, endsAt)
+        cancellationEmails += c.sent
+        if (c.error || c.held) console.warn("[cancelBrokerageAction] cancellation confirmation:", c.error ?? c.held)
+      } catch (err) {
+        console.warn("[cancelBrokerageAction] cancellation confirmation not sent:", (err as Error)?.message)
+      }
+    }
+  }
+
 
   await writeAuditLog({
     actorUserId: auth.userId,
@@ -1310,12 +1332,12 @@ export async function cancelBrokerageAction(params: {
     action:      "brokerage.cancelled",
     targetType:  "brokerage",
     targetId:    params.brokerageId,
-    details:     { reason: params.reason.trim(), stripe_applied: stripeApplied, stripe_error: stripeError ?? null, ai_entitlement: aiCancel.status, ai_entitlement_error: aiEntitlementCancelError },
+    details:     { reason: params.reason.trim(), stripe_applied: stripeApplied, stripe_error: stripeError ?? null, ai_entitlement: aiCancel.status, ai_entitlement_error: aiEntitlementCancelError, cancellation_emails: cancellationEmails },
   })
 
   revalidatePath(`/dashboard/superadmin/brokerages/${params.brokerageId}`)
   revalidatePath("/dashboard/superadmin/brokerages")
-  return { ok: true, stripeApplied, stripeError, aiEntitlementCancelError }
+  return { ok: true, stripeApplied, stripeError, aiEntitlementCancelError, cancellationEmails }
 }
 
 // ── SUBSCRIPTION PRIMITIVES: EXTEND TRIAL (COMP) / PAUSE ─────────────────────

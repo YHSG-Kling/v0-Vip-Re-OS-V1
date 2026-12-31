@@ -45,6 +45,7 @@ import {
 } from "@/lib/storage/signed-upload-url"
 import {
   reviseSubscriptionTemplate, approveSubscriptionTemplate, activateSubscriptionTemplate, templateActivationRefusal,
+  templatePromiseRefusalIn, openPromiseSentences, loadLegalDocumentState, type PlatformLegalTextFacts,
   agreementBytesHash, agreementContentHash, isDraftMarked, AGREEMENT_APPROVAL_STATUSES, type AgreementApprovalStatus,
 } from "@/lib/legal/subscription-agreement"
 
@@ -76,6 +77,9 @@ export interface SubscriptionContractTemplate {
   hash_matches: boolean | null
   /** Why this version cannot be made active right now — null when it can. */
   activation_blocker: string | null
+  /** Legal r3: when this row is the exact published text of a document of the set, each promise its clause map records as not
+   *  kept (openPromiseSentences). Approving and activating it are refused until each is kept; the screen lists them. */
+  open_promises: string[]
 }
 
 // Audit — same conventions as plan-catalog: every mutation → superadmin_audit_log,
@@ -122,13 +126,17 @@ export async function listSubscriptionContractTemplatesAction(): Promise<
     .select("template_id")
   if (sigErr) return { ok: false, error: sigErr.message }
   const counts = new Map<string, number>()
+  // Legal r3: the published set, read once through the one reader of the generated texts (verified against the published record),
+  // for the clause-map gate and the open promises below. Unreadable → null, and activation is refused here (fail closed).
+  const legalState = await loadLegalDocumentState(svc).catch(() => null)
+  const published: ReadonlyArray<PlatformLegalTextFacts> | null = legalState?.ok ? legalState.documents : null
   for (const s of (sigs ?? []) as Array<{ template_id: string }>) {
     counts.set(s.template_id, (counts.get(s.template_id) ?? 0) + 1)
   }
 
   return {
     ok: true,
-    templates: ((data ?? []) as Array<Omit<SubscriptionContractTemplate, "signature_count" | "draft_marked" | "hash_matches" | "activation_blocker">>).map((t) => {
+    templates: ((data ?? []) as Array<Omit<SubscriptionContractTemplate, "signature_count" | "draft_marked" | "hash_matches" | "activation_blocker" | "open_promises">>).map((t) => {
       // ONE vocabulary: a stored status outside AGREEMENT_APPROVAL_STATUSES reads as a draft (never as approved).
       const status: AgreementApprovalStatus = (AGREEMENT_APPROVAL_STATUSES as readonly string[]).includes(t.approval_status ?? "") ? (t.approval_status as AgreementApprovalStatus) : "draft"
       const row = { ...t, approval_status: status, version_label: t.version_label ?? null, content_sha256: t.content_sha256 ?? null, approved_at: t.approved_at ?? null, approval_note: t.approval_note ?? null, source_path: t.source_path ?? null, supersedes_template_id: t.supersedes_template_id ?? null }
@@ -137,7 +145,10 @@ export async function listSubscriptionContractTemplatesAction(): Promise<
         signature_count: counts.get(t.id) ?? 0,
         draft_marked: isDraftMarked(t.body_text),
         hash_matches: t.body_text?.trim() && t.content_sha256 ? agreementContentHash(t.body_text) === t.content_sha256 : null,
-        activation_blocker: templateActivationRefusal(row),
+        // The clause-map gate the activation door applies (activateSubscriptionTemplate → templatePromiseRefusal), shown here so the
+        // button is disabled for the same reason the door would refuse. A set that cannot be read refuses (fail closed).
+        activation_blocker: templateActivationRefusal(row) ?? (published ? templatePromiseRefusalIn(published, row) : "The published document set could not be read, so this version cannot be made active from here."),
+        open_promises: openPromiseSentences(published?.find((d) => d.versionLabel === row.version_label && d.sha256 === row.content_sha256)?.openPromises ?? []),
       }
     }),
   }

@@ -482,27 +482,66 @@ async function main() {
 
   // LEGAL lane (clearance memo B-02 / B-03, 02 §3–§5): the SECOND annual notice, the 30-day lead of a monthly price change, and the
   // cancellation confirmation — driven on this harness, the one the first notice is driven on (no second sender, no second harness).
-  const plan2 = ops.planSecondAnnualNotice, at0 = new Date(T0)
+  // FIXTURE MOVED (legal r3, repository working rules §1): planSecondAnnualNotice was a duplicate planner and is merged onto
+  // planLifecycleReminder(…, "second"), which reads the term from the row's own period like the first notice. The same cases,
+  // the same window, the same refusals; "monthly" is now a row whose period is a month long.
+  const plan2 = (sub: Row, annual: boolean, now: Date) => ops.planLifecycleReminder?.({ trial_end: null, ...sub, current_period_start: new Date(Date.parse(String(sub.current_period_end)) - (annual ? 365 : 30) * DAY).toISOString() }, now, null, "second")
+  const at0 = new Date(T0)
   const subIn = (days: number, o: Record<string, unknown> = {}) => ({ status: "active", stripe_subscription_id: "sub_lp2", cancel_at: null, current_period_end: new Date(T0 + days * DAY).toISOString(), ...o })
   check("9t-6a the second annual notice is due only while the renewal is 22 to 15 days away — never for a monthly plan, one set to cancel or one not active",
-    typeof plan2 === "function" && !plan2(subIn(22.1), true, at0) && !!plan2(subIn(22), true, at0) && !!plan2(subIn(15.1), true, at0) && !plan2(subIn(15), true, at0)
+    typeof ops.planLifecycleReminder === "function" && !plan2(subIn(22.1), true, at0) && !!plan2(subIn(22), true, at0) && !!plan2(subIn(15.1), true, at0) && !plan2(subIn(15), true, at0)
     && !plan2(subIn(20), false, at0) && !plan2(subIn(20, { cancel_at: at0.toISOString() }), true, at0) && !plan2(subIn(20, { status: "past_due" }), true, at0)
-    && /^renewal_second:\d{4}-\d{2}-\d{2}$/.test(plan2?.(subIn(20), true, at0)?.cycle ?? ""))
+    && /^renewal_second:\d{4}-\d{2}-\d{2}$/.test(plan2(subIn(20), true, at0)?.cycle ?? "")
+    && ops.planLifecycleReminder({ trial_end: null, ...subIn(20) , current_period_start: new Date(T0 - 345 * DAY).toISOString() }, at0)?.cycle?.startsWith("renewal:"))
+  check("9t-6a TOMBSTONE the duplicate planner is gone and its tombstone names the survivor at its real line (derived, not pinned)", (() => {
+    const src = raw(OPS); const m = /SURVIVOR: planLifecycleReminder\(…, "second"\)\s*\n?\/\/\s*at lib\/billing\/stripe-subscription-ops\.ts:(\d+)|SURVIVOR: planLifecycleReminder\(…, "second"\)[\s\S]{0,40}?stripe-subscription-ops\.ts:(\d+)/.exec(src)
+    const line = Number(m?.[1] ?? m?.[2]); return typeof ops.planSecondAnnualNotice === "undefined" && /export function planLifecycleReminder\(/.test(src.split("\n")[line - 1] ?? "")
+  })())
   const seconds = () => mail.filter((p) => String(p.ledger?.cycle ?? "").startsWith("renewal_second:"))
   rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset()
   await sweep(rm, st); await sweep(rm, st, { at: T0 + 9.5 * DAY }); await sweep(rm, st, { at: T0 + 10 * DAY })
   check("9t-6b an annual renewal announced on time gets its SECOND notice 15 to 22 days ahead, once, on the same rail, and nothing is held",
     mail.length === 2 && seconds().length === 1 && /renews/.test(seconds()[0]?.subject ?? "") && st.calls === 0, { mail: mail.map((p) => p.ledger?.cycle), calls: st.calls })
-  const noSecond = await mutant(OPS, "if (!g.held) await sendSecondAnnualNotice(", "if (false) await sendSecondAnnualNotice(")
+  // FIXTURE MOVED (legal r3): the second-notice call left the first planner's branch (a row the first planner skipped was never
+  // asked); the control still removes that one call.
+  const noSecond = await mutant(OPS, "if (!heldNow && longTerm && !isTrial && row.current_period_end) await sendSecondAnnualNotice(", "if (false) await sendSecondAnnualNotice(")
   rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset()
   await sweep(rm, st, { mod: noSecond }); await sweep(rm, st, { at: T0 + 9.5 * DAY, mod: noSecond })
   check("9t-6b CONTROL without the second-notice call the same renewal gets one email (the case sees the second one missing)", !noSecond.__noMutation && !noSecond.__loadError && mail.length === 1 && seconds().length === 0, noSecond.__loadError ?? mail.length)
+  // STRICTER ASSERTION (legal r3: a late annual renewal had one notice, 02 §3 promises two): the hold moves the charge to 30 days
+  // after the late notice, and the reminder now comes 22 to 15 days before THAT date, once, stating it — never before its window.
   rm = rWorld({ daysLeft: 29 }); st = stripeFor(29); reset()
   await sweep(rm, st); await sweep(rm, st, { at: T0 + 7.5 * DAY })
-  check("9t-6c CONTRAST a first notice that was late (the renewal is held): no second notice — the held notice with the moved date is the reminder", st.paused && mail.length === 1 && seconds().length === 0, mail.map((p) => p.ledger?.cycle))
+  const early6c = seconds().length
+  await sweep(rm, st, { at: T0 + 9.5 * DAY }); await sweep(rm, st, { at: T0 + 10 * DAY })
+  const moved6c = new Date(T0 + 30 * DAY).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
+  check("9t-6c a first notice that was late (the renewal is held): no reminder before its window, then ONE reminder 22 to 15 days before the moved charge, stating the moved date, and the hold stands",
+    st.paused && early6c === 0 && seconds().length === 1 && String(seconds()[0]?.text ?? "").includes(`Charge date: on or after ${moved6c}`) && st.resumes === 0,
+    { early6c, cycles: mail.map((p) => p.ledger?.cycle), t: String(seconds()[0]?.text ?? "").slice(0, 300) })
+  const noHeldSecond = await mutant(OPS, "await heldSecondNotice(svc, row, renewal, first + lead, now, deps, out)", "void 0")
+  rm = rWorld({ daysLeft: 29 }); st = stripeFor(29); reset()
+  await sweep(rm, st, { mod: noHeldSecond }); await sweep(rm, st, { at: T0 + 9.5 * DAY, mod: noHeldSecond })
+  check("9t-6c CONTROL without the release's reminder the held renewal gets one email again (the case sees the second one missing)", !noHeldSecond.__noMutation && !noHeldSecond.__loadError && mail.length === 1 && seconds().length === 0, noHeldSecond.__loadError ?? mail.map((p) => p.ledger?.cycle))
   rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset()
   await sweep(rm, st); await sweep(rm, st, { at: T0 + 15.5 * DAY, sends: false }); await sweep(rm, st, { at: T0 + 15.7 * DAY, sends: false })
   check("9t-6d a second notice still undelivered as its window closes: platform billing is told once, and the renewal is not held for it", said9(/second notice of the ANNUAL renewal/) === 1 && st.calls === 0 && seconds().length === 0, staff.map((n) => n.body))
+  // 9t-6i (legal r3: during dunning the second notice was skipped and nobody was told). A failing payment keeps the row out of the
+  // sweep through the whole window; once it is active again with the window closed, platform billing is told once — no late
+  // reminder, and the renewal is not held for it (the on-time first notice is the notice the renewal relies on, 02 §3).
+  const dunning = async (mod?: any) => {
+    rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset()
+    await sweep(rm, st, { mod })
+    rm.tables.subscriptions[0].status = "past_due"
+    for (const d of [7, 12, 16]) await sweep(rm, st, { at: T0 + d * DAY, mod })
+    rm.tables.subscriptions[0].status = "active"
+    await sweep(rm, st, { at: T0 + 17 * DAY, mod }); await sweep(rm, st, { at: T0 + 17.5 * DAY, mod })
+  }
+  await dunning()
+  check("9t-6i a second notice missed while a payment was failing: platform billing is told once when the row is active again, no late reminder is sent, and nothing is held",
+    said9(/second notice of the ANNUAL renewal/) === 1 && said9(/not sent while its window was open/) === 1 && seconds().length === 0 && st.calls === 0 && mail.length === 1, staff.map((n) => n.body))
+  const noMissed = await mutant(OPS, "if (!delivered && left <= (SECOND_ANNUAL_CLOSE_DAYS + 1) * DAY_MS) {", "if (false) {")
+  await dunning(noMissed)
+  check("9t-6i CONTROL without the missed-window note the same dunning case tells nobody (the case sees the note missing)", !noMissed.__noMutation && !noMissed.__loadError && said9(/second notice of the ANNUAL renewal/) === 0, noMissed.__loadError ?? staff.map((n) => n.body))
   // B-03: a MONTHLY renewal that changes the price is announced 30 days ahead; its 7-day notice holds the charge until 30 days after it.
   rm = rWorld({ daysLeft: 7.5, term: 30 }); st = stripeFor(7.5, "month", { last: 150000 }); reset(); await sweep(rm, st)
   const priceHold = rm.tables.agent_action_ledger.find((l: any) => l.action === "billing.subscription.hold_renewal")
@@ -529,6 +568,19 @@ async function main() {
   rm = rWorld({ daysLeft: 20 }); reset(); const sentBefore = ccMail.length
   const cc3: any = await quiet(() => ops.sendCancellationConfirmation?.(rm, { id: S1, brokerage_id: B1 }, null, ccDeps(rm)))
   check("9t-6h CONTRAST no recorded end date: no email states a date, platform billing is told, and the result says held", ccMail.length === sentBefore && !!cc3?.held && staff.length >= 1, { cc3, staff: staff.length })
+  // 9t-6j (legal r3, WIRED): every door that cancels confirms on the ONE rail — the staff door (only where the renewal is stopped)
+  // and the Stripe webhook (a portal or dashboard cancel arrives as an update; an end as a deletion). Read from stripped source.
+  const caseBody = (src: string, label: string) => { const i = src.indexOf(`case "${label}"`); if (i < 0) return ""; const j = src.indexOf("break\n      }", i); return src.slice(i, j < 0 ? undefined : j) }
+  const wiresCancel = (door: string, hook: string) =>
+    /if \(!renewalStopped\.has\(s\.id\)\) continue[\s\S]{0,200}sendCancellationConfirmation\(svc, \{ id: s\.id, brokerage_id: params\.brokerageId \}, endsAt\)/.test(door)
+    && /confirmCancellationByEmail\(supabase, brokerageId, subscription\)/.test(caseBody(hook, "customer.subscription.deleted"))
+    && /cancel_at_period_end \|\| \(current as any\)\?\.cancel_at\) await confirmCancellationByEmail\(supabase, brokerageId, current\)/.test(caseBody(hook, "customer.subscription.updated"))
+    && /await sendCancellationConfirmation\(svc, row, endsAt\)/.test(hook)
+  const doorSrc = code("app/actions/superadmin/brokerage-management.ts"), hookSrc = code("app/api/billing/webhook/route.ts")
+  check("9t-6j the staff cancel door and the Stripe webhook (portal or dashboard cancel, and the end) confirm the cancellation on the same rail", wiresCancel(doorSrc, hookSrc))
+  check("9t-6j CONTROL the wiring finder sees a door whose call is commented out, and a webhook that confirms only on deletion",
+    !wiresCancel(stripComments(doorSrc.replace("sendCancellationConfirmation(svc, { id: s.id", "// sendCancellationConfirmation(svc, { id: s.id")), hookSrc)
+      && !wiresCancel(doorSrc, hookSrc.replace("await confirmCancellationByEmail(supabase, brokerageId, current)", "void 0")))
 
   // r9 P1 (review probe A2): the ONLY email of a late annual notice must not promise a date that will not happen.
   const dayOf = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })

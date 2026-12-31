@@ -1106,9 +1106,27 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
   // ── O2 a receipt taken before the approval does not count after it ─────────────────────────────────────────────────────────
   const counts = agreement.legalReceiptCounts as ((d: any, at: any) => boolean) | undefined
   const T = "2026-12-30T12:00:00.000Z", before = "2026-12-30T11:59:59.999Z", after = "2026-12-30T12:00:00.001Z"
+  // STRICTER ASSERTION (legal r3, b22: a receipt counts only if taken while that version was ACTIVE): the version now also carries
+  // the time it became active (`activeSince`); each case below holds it at the approval time, so only the approval varies.
   check("O2 a receipt for a BINDING version counts only at or after its approval time; no receipt time, or a binding version with no approval time, does not count (asked again)",
-    typeof counts === "function" && !counts({ binding: true, approvedAt: T }, before) && counts({ binding: true, approvedAt: T }, T) && counts({ binding: true, approvedAt: T }, after)
-    && !counts({ binding: true, approvedAt: T }, null) && !counts({ binding: true, approvedAt: null }, after))
+    typeof counts === "function" && !counts({ binding: true, approvedAt: T, activeSince: T }, before) && counts({ binding: true, approvedAt: T, activeSince: T }, T) && counts({ binding: true, approvedAt: T, activeSince: T }, after)
+    && !counts({ binding: true, approvedAt: T, activeSince: T }, null) && !counts({ binding: true, approvedAt: null, activeSince: T }, after))
+  const A2 = "2026-12-31T09:00:00.000Z", between = "2026-12-30T18:00:00.000Z", later = "2026-12-31T09:00:00.001Z"
+  check("O2 STRICTER a receipt taken AFTER the approval but BEFORE the version was made active does not count once it is active (asked again); one taken after the activation does; a binding version with no activation time counts no receipt (fail closed)",
+    typeof counts === "function" && !counts({ binding: true, approvedAt: T, activeSince: A2 }, between) && counts({ binding: true, approvedAt: T, activeSince: A2 }, later)
+    && counts({ binding: true, approvedAt: T, activeSince: A2 }, A2) && !counts({ binding: true, approvedAt: T, activeSince: null }, later) && !counts({ binding: true, approvedAt: T }, later))
+  if (sub) {
+    const fs = (() => { const t = fillBlanks(String(sub.text)); return { ...sub, approvalContractType: "subscription_agreement", text: t, sha256: contentHash(t), openPromises: [] } })()
+    const row = (o: Record<string, unknown>) => [{ contract_type: fs.approvalContractType ?? "subscription_agreement", version_label: fs.versionLabel, content_sha256: fs.sha256, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: T, ...o }]
+    const since = (o: Record<string, unknown>) => agreement.legalDocumentBinding(fs, row(o))
+    const a = since({ updated_at: A2 }), b = since({ updated_at: before }), c = since({})
+    check("O2 the version's activation time is read from its ACTIVE approval row: the later of the approval and the row's last write (activation stamps it); a row with no write time still binds but counts no receipt",
+      a.binding === true && a.activeSince === A2 && b.binding === true && b.activeSince === T && c.binding === true && c.activeSince === null, { a, b, c })
+    const src0 = blankComments(raw("lib/legal/subscription-agreement.ts"))
+    check("O2 the document-state reader asks the store for that write time on the active approvals it judges",
+      /\.select\("contract_type, version_label, content_sha256, approval_status, is_active, approved_by, approved_at, updated_at"\)\s*\.in\("contract_type", \[\.\.\.LEGAL_APPROVAL_CONTRACT_TYPES\]\)\.eq\("is_active", true\)/.test(src0)
+      && /is_active: true, updated_at: now/.test(src0))
+  }
   check("O2 CONTRAST a receipt for a version that binds no one is the labeled acknowledgment it always was (counts at any time)", typeof counts === "function" && counts({ binding: false, approvedAt: null }, before) && counts({ binding: false }, null))
   if (typeof agreement.readLegalReceipts === "function" && typeof agreement.legalReceiptVersionKey === "function" && sub) {
     const doc = { key: sub.key, versionLabel: sub.versionLabel, sha256: sub.sha256 }
@@ -1119,7 +1137,8 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
       { email: "undated@example.test", tos_version: key, content_sha256: sub.sha256, accepted_at: null },
     ]
     const mem = memSupabase({ platform_tos_acceptances: rows })
-    const read = async (email: string, binding: boolean) => (await agreement.readLegalReceipts(mem, email, [{ ...doc, binding, approvedAt: binding ? T : null }])) as Map<string, string | null>
+    // FIXTURE MOVED (legal r3): the binding document carries its activation time too, held at the approval time.
+    const read = async (email: string, binding: boolean) => (await agreement.readLegalReceipts(mem, email, [{ ...doc, binding, approvedAt: binding ? T : null, activeSince: binding ? T : null }])) as Map<string, string | null>
     const [early, late, undated, earlyDraft] = [await read("early@example.test", true), await read("late@example.test", true), await read("undated@example.test", true), await read("early@example.test", false)]
     check("O2 DRIVEN the receipt reader: a person who accepted one millisecond before the approval holds no receipt for the binding version (asked again); one who accepted after holds it; an undated receipt counts for nothing",
       !early.has(key) && late.get(key) === sub.sha256 && !undated.has(key), { early: [...early.keys()], late: [...late.keys()], undated: [...undated.keys()] })
@@ -1127,6 +1146,34 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
     const src = blankComments(raw("lib/legal/subscription-agreement.ts"))
     check("O2 the reader asks the store for the acceptance time it judges (accepted_at is selected; the judgment is legalReceiptCounts)", /\.select\("tos_version, content_sha256, accepted_at"\)/.test(src) && /legalReceiptCounts\(doc, r\.accepted_at\)/.test(src))
   } else check("O2 readLegalReceipts and legalReceiptVersionKey load", false)
+
+  // ── O2b (legal r3, P3) a version stored only as a file binds no one until its words can be read ─────────────────────────────
+  const actRefusal = agreement.templateActivationRefusal as ((t: any) => string | null) | undefined
+  const accRefusal = agreement.acceptanceRefusal as ((t: any) => string | null) | undefined
+  if (typeof actRefusal === "function" && typeof accRefusal === "function") {
+    const fileOnly = { approval_status: "approved", body_text: null, body_storage_path: "platform/platform-contracts/a.pdf", content_sha256: "a".repeat(64), is_active: true }
+    const spaces = { ...fileOnly, body_text: "   \n  " }
+    const withText = { ...fileOnly, body_text: "The agreement, every blank filled.", content_sha256: contentHash("The agreement, every blank filled.") }
+    check("O2b a version stored only as a file (or with blank text beside it) cannot be made active or accepted: its words cannot be checked for the banner or blanks (fail closed)",
+      /stored only as a file/.test(actRefusal(fileOnly) ?? "") && /stored only as a file/.test(actRefusal(spaces) ?? "") && /stored only as a file/.test(accRefusal(fileOnly) ?? ""))
+    check("O2b CONTRAST the same approved row with its words saved beside the file is admitted (the text rules then read them)", actRefusal(withText) === null && accRefusal(withText) === null)
+  } else check("O2b templateActivationRefusal and acceptanceRefusal load", false)
+
+  // ── O2c (legal r3, P3) one spelling of an open promise: the product's sentence, said by the staff screen and the generator ──────
+  const sentences = agreement.openPromiseSentences as ((p: any[]) => string[]) | undefined
+  const listing = stripComments(raw("app/actions/superadmin/subscription-contracts.ts")), genSrc = stripComments(raw("scripts/generate-platform-legal-texts.ts"))
+  const manager = stripComments(raw("app/dashboard/superadmin/contracts/subscription-contracts-manager.tsx"))
+  const plantedP = [{ id: "PL-99-01", clause: "§9 a planted promise", today: "Missing — planted", memoStrings: ["B-99"] }]
+  check("O2c openPromiseSentences is exported and says an open promise in one sentence, naming its row, its clause, its state and its memo string",
+    typeof sentences === "function" && sentences(plantedP).length === 1 && /^PL-99-01 \(§9 a planted promise\) is Missing — clearance memo string B-99$/.test(sentences(plantedP)[0]) && sentences([]).length === 0)
+  const wiredListing = (src: string) => /open_promises: openPromiseSentences\(published\?\.find\(/.test(src) && /activation_blocker: templateActivationRefusal\(row\) \?\? \(published \? templatePromiseRefusalIn\(published, row\)/.test(src)
+  check("O2c the staff contracts screen lists each open promise through it and disables activation for the clause-map reason the door refuses on; the manager renders the list and holds back the approval",
+    wiredListing(listing) && /t\.open_promises\.map\(/.test(manager) && /disabled=\{isPending \|\| t\.draft_marked \|\| \(t\.open_promises\?\.length \?\? 0\) > 0\}/.test(manager))
+  check("O2c CONTROL the finder sees a listing that spells the promises itself", !wiredListing(listing.replace("openPromiseSentences(published", "((x: any[]) => x.map((p) => p.id))(published")))
+  const genUses = (src: string) => /const promises: string\[\] = agreement\.openPromiseSentences\(e\.openPromises\)/.test(src) && !/e\.openPromises\.map\(/.test(src)
+  check("O2c the generator's per-document report says the promises through the survivor (its own spelling is gone, a tombstone names the survivor)",
+    genUses(genSrc) && /SURVIVOR, lib\/legal\/subscription-agreement\.ts openPromiseSentences/.test(raw("scripts/generate-platform-legal-texts.ts")))
+  check("O2c CONTROL the finder sees a report that maps the promises itself", !genUses(genSrc + "\n e.openPromises.map((p) => p.id)"))
 
   // ── O3 earlier versions: exactly the recorded ones, verified, never the current one; the page's production rule ───────────
   const prevFn = agreement.previousLegalVersions as ((h: any[], p: any[], c: any[], a?: any[]) => any[]) | undefined
