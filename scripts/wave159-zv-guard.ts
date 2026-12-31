@@ -495,16 +495,25 @@ async function main() {
 
   // THE LAUNCH DOOR — assembleAdFromCampaign re-checks the release for paid use; the packaged ad meets the SAME audience door.
   const assemble = fn(la, "assembleAdFromCampaign")
-  const launchDb = (targeting: Record<string, unknown>, subjects: Array<Record<string, unknown>>) => memSupabase({
+  const launchDb = (targeting: Record<string, unknown>, subjects: Array<Record<string, unknown>>) => {
+  // FIXTURE MOVED (OI-W160-13): a picture ad carries the brokerage's logo, which the one brand resolver reads with the service client.
+  const db = memSupabase({
+    brokerages: [{ ...brokerages()[0], logo_url: "https://cdn.test/harbor-pine-logo.png" }],
     ad_campaigns: [{ id: "camp-L", brokerage_id: T1, platform: "facebook", objective: "traffic", campaign_name: "Spring stories", daily_budget: 20, targeting_config: targeting, status: "approved" }],
     ad_creative_variations: [{ id: "cr-L", brokerage_id: T1, ad_campaign_id: "camp-L", approval_status: "approved", headline: "Client story", primary_text: "In their own words.", description: "Client story", call_to_action: "LEARN_MORE", media_asset_url: "https://example.test/9x16.mp4", destination_url: "https://example.test/stories", source_marketing_asset_id: "ma-L", updated_at: "2026-12-12T00:00:00Z" }],
     marketing_assets: [{ id: "ma-L", brokerage_id: T1, metadata: { video_ad: { format: "client_testimonial", release_required: true, on_camera_subjects: subjects, video_id: REL_VIDEO, partnership: { mode: "none", ready: true }, placements: RATIOS.map((ratio) => ({ ratio, media_url: `https://example.test/${ratio}.mp4`, thumbnail_url: `https://example.test/${ratio}.jpg`, brokerage_identified: true, disclosure_shown: true })) } } }],
     on_camera_releases: memR.tables.on_camera_releases.map((r) => ({ ...r, revoked_at: null })),
     facebook_custom_audiences: [], ...relVideoSeed(),
   })
+  G.__ZV.mem = db
+  return db
+  }
   const fair = { locations: [{ city: "Cedar Hills", state: "OR", radius_miles: 20 }] }
   const aOk = assemble ? (await drive(() => assemble("camp-L", launchDb(fair, [{ release_id: goodRel?.id, name: "Sample Client", attached_by: USER1 }])))).r : null
   const aOkV = aOk?.input ? validate?.(aOk.input) : null
+  const noLogo = launchDb(fair, [{ release_id: goodRel?.id, name: "Sample Client", attached_by: USER1 }]); noLogo.tables.brokerages[0].logo_url = null
+  const aBare = assemble ? (await drive(() => assemble("camp-L", noLogo))).r : null
+  check("CONTROL the same package with no logo on file is held with the next step (the fixture logo is what lets it assemble)", aBare?.ok === false && /Add your logo/.test(String(aBare.error)), aBare)
   check("Z17 POSITIVE the launch door reads the package back (tenant-pinned), re-checks the release for PAID use, and the assembled ad is ready",
     aOk?.ok === true && aOk.input?.creative?.videoAd?.placements?.length === 4 && aOk.input.creative.videoAd.onCameraRelease?.coversPaid === true && aOkV?.ready === true, { aOk: aOk?.error ?? aOk?.input?.creative?.videoAd, v: aOkV })
   const aOrg = assemble ? (await drive(() => assemble("camp-L", launchDb(fair, [{ release_id: minor?.releaseId, name: "Sample Minor", attached_by: USER1 }])))).r : null

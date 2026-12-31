@@ -482,8 +482,11 @@ check("the social scrape books the whole run: a share per banked post AND the re
   // the integrator ruled the deletion a brief error, so the loop and its booking returned and the count moved back UP.
   /\bbookScrapeShare\(/.test(code("app/actions/scrape-social-media.ts")) && (code("app/actions/scrape-social-media.ts").match(/\bbookScrapeRemainder\(/g) ?? []).length >= 3 && (code("app/actions/scrape-social-media.ts").match(/\bmeterVendorSpend\(/g) ?? []).length === 2)
 const metering = stripped("lib/finance/usage-metering.ts")
+// WORDING MOVED (F7): the ai_tool_usage read is the one ledger reader, readAITokenLedger, not an inline .from().
+const foldsLedger = (src: string) => /from\("usage_events"\)/.test(src) && /from\("usage_logs"\)/.test(src) && /\breadAITokenLedger\(svc, b\.id/.test(src) && /from\("meter_readings"\)/.test(src) && !/vendor_usage_tracking/.test(src)
 check("the tenant usage rollup (lib/finance/usage-metering.ts) folds usage_events + usage_logs + ai_tool_usage into meter_readings and NEVER reads vendor_usage_tracking",
-  /from\("usage_events"\)/.test(metering) && /from\("usage_logs"\)/.test(metering) && /from\("ai_tool_usage"\)/.test(metering) && /from\("meter_readings"\)/.test(metering) && !/vendor_usage_tracking/.test(metering))
+  foldsLedger(metering) && /from\("ai_tool_usage"\)/.test(stripped("lib/usage/period.ts")))
+check("POSITIVE CONTROL: a rollup that drops the AI ledger read is refused", !foldsLedger(metering.replace(/readAITokenLedger\(/g, "skip(")))
 const overage = stripped("lib/billing/ai-overage.ts")
 check("the AI overage (lib/billing/ai-overage.ts) derives from usage_counters only — vendor_usage_tracking never reaches an invoice item",
   /from\("usage_counters"\)/.test(overage) && !/vendor_usage_tracking/.test(overage))
