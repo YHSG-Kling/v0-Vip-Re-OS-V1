@@ -3966,3 +3966,172 @@ File: `supabase/migrations/m1605-an-acceptance-receipt-names-the-signed-in-perso
 `supabase/migrations/m1606-phrase-patterns-for-the-patternless-state-fair-housing-rows.sql`. WRITTEN, NOT APPLIED. It adds
 phrase patterns to 37 `state_protected_classes` rows, so only an exclusionary phrase (never a bare class name) holds a piece.
 Tested with its rollback in a local Postgres 16 sandbox only. Until it is applied those rows raise advisories, not holds.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres. One transaction.
+
+**BEFORE readback:** the queries under STEP 0 / BEFORE in the file header (expected: 37 targets, 0 with patterns).
+
+**The change:** the statement is the file.
+
+**AFTER readback:**
+- **Positive:** the file header's AFTER query returns 0 targets and 37 stamped rows; a listed exclusionary phrase holds a piece.
+- **Negative:** a sentence that only names a protected class is not held.
+
+**Rollback:** the ROLLBACK block in the file header; it restores exactly the rows the packet stamped.
+
+## Packet — m1602: a texted stop is its own platform suppression reason (Dec 30, wave 160)
+
+File: `supabase/migrations/m1602-a-texted-stop-is-its-own-platform-suppression-reason.sql`. Run before m1608.
+
+**Status: NOT APPLIED.** Written 2026-12-30; nothing was run against any database.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres. One transaction.
+
+**BEFORE readback** (keep the output; not read by the lane):
+
+```sql
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'platform_suppression_list_reason_check';
+SELECT reason, count(*) FROM public.platform_suppression_list GROUP BY 1 ORDER BY 1;
+```
+
+**The change:** `platform_suppression_list_reason_check` is dropped and re-added with `'sms_stop'` in the list (the statement is the file). Pure widening; no row changes. After applying, regenerate `scripts/check-vocabularies.ts`.
+
+**AFTER readback:**
+- **Positive:** the constraint definition names `sms_stop`; the counts by reason are unchanged.
+- **Negative:** inside a transaction that is rolled back, setting a new row's reason to `'not_a_reason'` is refused (23514), and 0 probe rows remain.
+
+**Rollback:** rewrite any `sms_stop` rows to `explicit_opt_out`, then restore the BEFORE definition (`'explicit_opt_out','tcpa_violation','federal_dnc','spam_complaint','litigator','manual_admin'`).
+
+**Until applied:** `lib/platform/suppression-list.ts` records `explicit_opt_out` for a texted stop (the wider block).
+
+## Packet — m1603: one live listing appointment per calendar owner and start time (Dec 30, wave 160 lane F6)
+
+File: `supabase/migrations/m1603-one-live-listing-appointment-per-entity-and-start.sql`. Independent of every other packet.
+
+**Status: NOT APPLIED.** Written 2026-12-30; nothing was run against any database.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres. One transaction.
+
+**BEFORE readback** (keep the output; not read by the lane):
+
+```sql
+-- must return 0 rows, or the index will not build
+SELECT agent_user_id, start_at, count(*) FROM public.calendar_events
+ WHERE event_type = 'listing_appointment' AND status IS DISTINCT FROM 'cancelled' AND agent_user_id IS NOT NULL
+ GROUP BY 1, 2 HAVING count(*) > 1;
+SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'calendar_events_live_listing_appointment_uniq';
+```
+
+**The change:** `CREATE UNIQUE INDEX calendar_events_live_listing_appointment_uniq ON public.calendar_events (agent_user_id, start_at) WHERE event_type = 'listing_appointment' AND status IS DISTINCT FROM 'cancelled';` (the file drops the name first).
+
+**AFTER readback:**
+- **Positive:** the index query returns one row with that definition.
+- **Negative:** inside a rolled-back transaction, a second live `listing_appointment` for the same `agent_user_id` and `start_at` is refused (23505), a `cancelled` one is accepted, and 0 probe rows remain.
+
+**Rollback:** `DROP INDEX public.calendar_events_live_listing_appointment_uniq;` (restore the BEFORE `indexdef` if the query returned one).
+
+**Until applied:** two booking requests arriving together can both insert.
+
+## Packet — m1604: a home value estimate names the provider model (Dec 30, wave 160 lane F6)
+
+File: `supabase/migrations/m1604-a-home-value-estimate-names-the-provider-model.sql`. Independent of every other packet.
+
+**Status: NOT APPLIED.** Written 2026-12-30; nothing was run against any database.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres. One transaction.
+
+**BEFORE readback** (keep the output; not read by the lane):
+
+```sql
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'home_value_estimates_methodology_check';
+SELECT methodology, count(*) FROM public.home_value_estimates GROUP BY 1 ORDER BY 1;
+```
+
+**The change:** the methodology CHECK is re-added with `'rentcast'` and `'batchdata'` beside the five values it has (the statement is the file). Pure widening. After applying, regenerate `scripts/check-vocabularies.ts`.
+
+**AFTER readback:**
+- **Positive:** the definition names all seven values; the counts are unchanged.
+- **Negative:** inside a rolled-back transaction, a methodology of `'not_a_model'` is refused (23514), and 0 probe rows remain.
+
+**Rollback:** drop the constraint and restore the BEFORE definition; rows written as `rentcast` / `batchdata` must first be removed or relabelled by the owner.
+
+**Until applied:** the insert is refused and `app/actions/home-value.ts` shows no number.
+
+## Packet — m1607: a social post brief is jsonb (Dec 30, wave 160 lane LV-COMMS)
+
+File: `supabase/migrations/m1607-a-social-post-brief-is-jsonb.sql`. Run before m1608. The code in this tree already compares the column in code.
+
+**Status: NOT APPLIED.** Written 2026-12-30; nothing was run against any database.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres. One transaction.
+
+**BEFORE readback** (keep the output; not read by the lane):
+
+```sql
+SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'social_posts' AND column_name = 'post_brief';
+SELECT count(*), count(post_brief) FROM public.social_posts;
+-- expect 0 rows: nothing else depends on the column
+SELECT d.* FROM pg_depend d JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+ WHERE d.refobjid = 'public.social_posts'::regclass AND a.attname = 'post_brief';
+-- expect 0 rows: a value that opens with { and is not JSON aborts the change
+SELECT id FROM public.social_posts WHERE left(ltrim(post_brief), 1) = '{' AND NOT pg_input_is_valid(post_brief, 'jsonb');
+```
+
+**The change:** `ALTER TABLE public.social_posts ALTER COLUMN post_brief TYPE jsonb` with the file's `USING` (an object stays an object, other text becomes a JSON string, NULL stays NULL). After applying, regenerate `scripts/schema-snapshot.ts`.
+
+**AFTER readback:**
+- **Positive:** `data_type` is `jsonb`, both counts are unchanged, and `SELECT post_brief->>'source' FROM public.social_posts LIMIT 1;` runs (it is refused 42883 before).
+- **Negative:** inside a rolled-back transaction, updating one row's `post_brief` to the text `'{not json'` is refused (22P02), and nothing changes.
+
+**Rollback:** `ALTER TABLE public.social_posts ALTER COLUMN post_brief TYPE text USING CASE WHEN jsonb_typeof(post_brief) = 'string' THEN post_brief #>> '{}' ELSE post_brief::text END;`
+
+## Packet — m1608: a texted stop may widen to a full opt-out, never narrow (Dec 30, wave 160 lane LV-COMMS)
+
+File: `supabase/migrations/m1608-a-texted-stop-may-widen-to-a-full-opt-out.sql`. Run after m1602 and m1607. The file refuses to run without m1602.
+
+**Status: NOT APPLIED.** Written 2026-12-30; nothing was run against any database.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres. One transaction.
+
+**BEFORE readback** (keep the output; not read by the lane):
+
+```sql
+SELECT pg_get_functiondef('public.platform_suppression_list_never_erased'::regproc);
+SELECT reason, count(*) FROM public.platform_suppression_list GROUP BY 1 ORDER BY 1;
+```
+
+**The change:** the trigger function m1347 installed is replaced with one condition changed: `reason` may move from `sms_stop` or `federal_dnc` to an all-channel reason. The statement is the file.
+
+**AFTER readback:**
+- **Positive:** inside a rolled-back transaction, a probe `sms_stop` row updates to `explicit_opt_out`.
+- **Negative:** in the same rolled-back transaction, `explicit_opt_out` back to `sms_stop` is refused (42501), a change to `phone_digits` is refused, and DELETE is refused; 0 probe rows remain.
+
+**Rollback:** re-run the BEFORE `pg_get_functiondef` output. Rows already widened keep the wider reason.
+
+## Packet — m1610: the brokerage AI quota view reads the AI ledger (Dec 30, wave 160 integration)
+
+File: `supabase/migrations/m1610-the-brokerage-ai-quota-view-reads-the-ai-ledger.sql`. Independent of every other packet. The view has not been executed against any database.
+
+**Status: NOT APPLIED.** Written 2026-12-30; nothing was run against any database.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres. One transaction.
+
+**BEFORE readback** (keep the output; not read by the lane):
+
+```sql
+-- the file header carries the full BEFORE set
+SELECT column_name, data_type, ordinal_position FROM information_schema.columns
+ WHERE table_schema = 'public' AND table_name = 'v_brokerage_ai_quota' ORDER BY ordinal_position;
+SELECT pg_get_viewdef('public.v_brokerage_ai_quota'::regclass, true);
+SELECT relname, reloptions, relacl FROM pg_class WHERE oid IN ('public.v_brokerage_ai_quota'::regclass, 'public.v_platform_margin'::regclass);
+SELECT brokerage_id, tokens_used, token_limit, percent_used, quota_status FROM public.v_brokerage_ai_quota ORDER BY brokerage_id;
+SELECT count(*) FROM public.v_platform_margin;
+```
+
+**The change:** `CREATE OR REPLACE VIEW public.v_brokerage_ai_quota` with the same columns, taking `tokens_used` from `ai_tool_usage` (current UTC month, once per `request_id`) instead of `usage_counters`, `security_invoker = true` restated. The statement is the file; a type mismatch refuses it and changes nothing.
+
+**AFTER readback:**
+- **Positive:** the column, options / grants and `v_platform_margin` count queries return what they did before, and the ledger reconciliation query in the file header returns 0 rows.
+- **Negative:** as `anon`, a SELECT on the view is refused (42501).
+
+**Rollback:** `CREATE OR REPLACE VIEW public.v_brokerage_ai_quota` with the BEFORE `pg_get_viewdef` text and `WITH (security_invoker = true)`.

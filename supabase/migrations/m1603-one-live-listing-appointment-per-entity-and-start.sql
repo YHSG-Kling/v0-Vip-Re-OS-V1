@@ -1,5 +1,6 @@
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
 -- m1603 — ONE LIVE LISTING APPOINTMENT PER CALENDAR OWNER (the agent's user) AND START TIME (wave 160 F6).
--- WRITTEN, NOT APPLIED: the integrator applies it, with BEFORE and AFTER readbacks.
+-- Line 1 states this packet's status. the integrator applies it, with BEFORE and AFTER readbacks.
 --
 -- CONCURRENT BOOKING IS NOT SAFE UNTIL THIS IS APPLIED. Both doors check the slot before inserting, but two requests arriving
 -- together both pass that check and both insert. Only this index refuses the second (23505). It is keyed on agent_user_id

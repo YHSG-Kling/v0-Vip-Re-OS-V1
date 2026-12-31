@@ -1,4 +1,5 @@
--- PACKET (not applied; the integrator applies and may renumber).
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- m1602 (the integrator applies and may renumber).
 -- A STOP texted to the platform's own number binds texts and calls only (OI-W160-10); 'explicit_opt_out' binds every
 -- channel. lib/platform/suppression-list.ts records 'explicit_opt_out' until this is applied.
 -- After applying: regenerate scripts/check-vocabularies.ts.

@@ -1,4 +1,5 @@
--- WRITTEN, NOT APPLIED (wave 160, lane LV-COMMS r7). The integrator applies it and reads it back.
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- Line 1 states this packet's status. (wave 160, lane LV-COMMS r7). The integrator applies it and reads it back.
 --
 -- m1607 — social_posts.post_brief IS jsonb, NOT text
 --

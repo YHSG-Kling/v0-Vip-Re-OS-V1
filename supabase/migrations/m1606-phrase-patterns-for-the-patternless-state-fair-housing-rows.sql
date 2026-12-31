@@ -1,4 +1,5 @@
--- WRITTEN, NOT APPLIED. The integrator applies this packet (project hrvaqgvukzxfskkcrwbt).
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- Line 1 states this packet's status. The integrator applies this packet (project hrvaqgvukzxfskkcrwbt).
 --
 -- m1606 — PHRASE PATTERNS FOR THE 37 PATTERNLESS STATE FAIR-HOUSING ROWS (wave 160, lane NAT-1)
 --

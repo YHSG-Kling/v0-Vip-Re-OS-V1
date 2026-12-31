@@ -739,6 +739,54 @@ approved, a preview works, or that release is authorized. Those are the four row
   - AFTER: proved 2026-12-28 in one rolled-back two-tenant live block before apply (pass=35 fail=0), reviewed independently (no blockers), then read back live after apply: the four policies, ACL with `anon=rm`, row security on, 0 rows. Positive: a client reads exactly their own thread; staff read, mark read, delete and reply. Negative: a client reads 0 of another client's or another tenant's thread and rewrites or deletes nothing; a vendor and cross-tenant staff reach nothing; anon writes are refused.
   - ROLLBACK: the file's own ROLLBACK block (re-creates the three brokerage-only policies and re-grants `anon`); the proof ran it and read the BEFORE state back exactly.
   - Left for you: `is_self_contact()` still ignores its argument, so four INSERT policies and one documents read admit no client seat; repairing it would let a client read every document of their contact (register EN-26).
+- m1602 status: NOT APPLIED — `m1602-a-texted-stop-is-its-own-platform-suppression-reason.sql` (wave 160, texted stop); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: widens the platform suppression reason CHECK to admit `sms_stop`.
+  - Needs first: nothing.
+  - BEFORE: not read live; the queries are in the packet. Packet — m1602.
+  - AFTER: Positive: the constraint names `sms_stop` and row counts are unchanged. Negative: an unknown reason is refused.
+  - ROLLBACK: restore the previous list after rewriting `sms_stop` rows.
+- m1603 status: NOT APPLIED — `m1603-one-live-listing-appointment-per-entity-and-start.sql` (wave 160, lane F6); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a unique index: one live listing appointment per agent user and start time.
+  - Needs first: the preflight query must return 0 rows.
+  - BEFORE: not read live; the queries are in the packet. Packet — m1603.
+  - AFTER: Positive: the index exists. Negative: a second live appointment at the same start is refused (23505).
+  - ROLLBACK: drop the index.
+- m1604 status: NOT APPLIED — `m1604-a-home-value-estimate-names-the-provider-model.sql` (wave 160, lane F6); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: widens the home value methodology CHECK to admit `rentcast` and `batchdata`.
+  - Needs first: nothing.
+  - BEFORE: not read live; the queries are in the packet. Packet — m1604.
+  - AFTER: Positive: the definition names all seven values. Negative: an unknown value is refused.
+  - ROLLBACK: restore the previous definition.
+- m1605 status: NOT APPLIED — `m1605-an-acceptance-receipt-names-the-signed-in-person.sql` (wave 160, lane LP2); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: adds `platform_tos_acceptances.actor_user_id`.
+  - Needs first: nothing.
+  - BEFORE: not read live; the queries are in the packet. Packet — m1605.
+  - AFTER: Positive: a signed-in acceptance stores the signer. Negative: an id naming no user is refused (23503).
+  - ROLLBACK: drop the column.
+- m1606 status: NOT APPLIED — `m1606-phrase-patterns-for-the-patternless-state-fair-housing-rows.sql` (wave 160, lane NAT-1); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: adds phrase patterns to 37 state protected-class rows.
+  - Needs first: nothing.
+  - BEFORE: not read live; the queries are in the packet. Packet — m1606.
+  - AFTER: Positive: an exclusionary phrase holds a piece. Negative: a bare class name does not.
+  - ROLLBACK: the rollback in the migration file.
+- m1607 status: NOT APPLIED — `m1607-a-social-post-brief-is-jsonb.sql` (wave 160, lane LV-COMMS); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: makes `social_posts.post_brief` jsonb.
+  - Needs first: the two preflight queries return 0 rows.
+  - BEFORE: not read live; the queries are in the packet. Packet — m1607.
+  - AFTER: Positive: the type is jsonb and counts are unchanged. Negative: invalid JSON text is refused.
+  - ROLLBACK: alter the column back to text (statement in the packet).
+- m1608 status: NOT APPLIED — `m1608-a-texted-stop-may-widen-to-a-full-opt-out.sql` (wave 160, lane LV-COMMS); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: lets a texted stop widen to a full opt-out, never narrow.
+  - Needs first: m1602 and m1607.
+  - BEFORE: not read live; the queries are in the packet. Packet — m1608.
+  - AFTER: Positive: `sms_stop` moves to `explicit_opt_out`. Negative: the reverse, a phone change and DELETE are refused.
+  - ROLLBACK: re-create the BEFORE function.
+- m1610 status: NOT APPLIED — `m1610-the-brokerage-ai-quota-view-reads-the-ai-ledger.sql` (wave 160, integration); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: the brokerage AI quota view reads the AI ledger.
+  - Needs first: nothing; never executed against a database.
+  - BEFORE: not read live; the queries are in the packet. Packet — m1610.
+  - AFTER: Positive: columns are unchanged and the ledger reconciliation returns 0 rows. Negative: `anon` cannot read the view.
+  - ROLLBACK: replace the view with the BEFORE definition.
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 

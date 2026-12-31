@@ -1,4 +1,5 @@
--- WRITTEN, NOT APPLIED (wave 160, lane LV-COMMS r8). Apply AFTER m1602 and m1607.
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- Line 1 states this packet's status. (wave 160, lane LV-COMMS r8). Apply AFTER m1602 and m1607.
 --
 -- m1608 — A TEXTED STOP MAY WIDEN TO A FULL OPT-OUT, NEVER NARROW
 --

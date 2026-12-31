@@ -1,7 +1,8 @@
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
 -- ─────────────────────────────────────────────────────────────────────────────
 -- m1610 — THE BROKERAGE AI QUOTA VIEW READS THE AI LEDGER
 --
--- WRITTEN, NOT APPLIED. Only the integrator applies it.
+-- Line 1 states this packet's status. Only the integrator applies it.
 --
 -- Definition replaced: scripts/1054-ai-fair-use-quotas.sql (the only file that creates
 -- v_brokerage_ai_quota; no file in supabase/migrations/ does), as altered by
