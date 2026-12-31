@@ -1,0 +1,103 @@
+
+> vip-smart-real-estate-os@0.0.0 test:check-vocabulary
+> tsx scripts/check-vocabulary-guard.ts
+
+══════════════════════════════════════════════════
+ CHECK-vocabulary guard (no literal the database rejects)
+══════════════════════════════════════════════════
+
+[pure — the detector]
+  ✓ flags a write literal outside the CHECK set
+  ✓ accepts an admitted write literal
+  ✓ flags a FILTER on a value the column can never hold
+  ✓ flags every bad element of an .in() list
+  ✓ parses PostgREST .or() clauses
+  ✓ accepts the corrected .or()
+  ✓ does NOT spill into the next query's payload
+  ✓ ignores a variable (only literals are checkable)
+  ✓ never reads its own documentation
+  ✓ a payload for ANOTHER table nearby is not attributed to this one
+  ✓ but the chain's OWN payload is still scanned
+  ✓ a key inside a metadata bag is NOT treated as a column
+  ✓ but the same key AS a column is still flagged
+  ✓ topLevelPairs skips nested objects and arrays
+  ✓ mutationArgs keeps a nested object inside its own payload
+  ✓ leaves a column with no CHECK alone
+
+[pure — ROW 45: the literals an EXPRESSION or a VARIABLE writes (wave 152, 152K)]
+  ✓ POSITIVE CONTROL — the ternary branch the live CHECK refuses is FLAGGED (accounting sync 'completed_with_errors'), its admitted sibling is not
+  ✓ …and the same chain with the literal the CHECK admits is clean
+  ✓ resultLiterals: both ternary branches, nested ternaries, `??` / `||` fallbacks — never the CONDITION, never `&&`, never a call argument
+  ✓ an ASSIGNED variable written by shorthand is resolved to its literals (declaration + reassignment)
+  ✓ …a variable from a call / parameter carries no literal and is not judged (only literals are checkable)
+  ✓ …a metadata bag's nested ternary is still a value, never a column
+
+[pure — the IN-MEMORY detector (the comparison the row will never satisfy)]
+  ✓ POSITIVE CONTROL — flags the three literals showings.buyer_interest_level can never hold
+  ✓ accepts the CORRECTED comparison (the live CHECK's own values)
+  ✓ a `typeof row.column === "string"` TYPE test is not a value comparison (the timeline guard in contact-capture.ts)
+  ✓ POSITIVE CONTROL — the same literal compared to the VALUE is still flagged (the typeof skip is not a blindfold)
+  ✓ a CALL's return compared to a literal is not a value comparison (lender-command-strip.tsx's derived stage)
+  ✓ POSITIVE CONTROL — a GROUPING paren around the column is still judged (the call skip is not a blindfold)
+  ✓ a column the file never SELECTS is not judged
+  ✓ select("*") registers every enum column of that table
+  ✓ an EMBEDDED select registers the embedded table's vocabulary
+  ✓ the embed's OWN vocabulary is accepted
+  ✓ a file reading BOTH spellings takes the UNION (never a false entry)
+  ✓ flags a switch/case on a value the column can never hold
+  ✓ flags every bad element of an array .includes() membership test
+  ✓ flags an ORDER comparison against a text enum (NaN on every row)
+  ✓ leaves an ORDER comparison on a NUMERIC-valued CHECK alone
+  ✓ a `.status` that is NOT a tracked row is left alone
+  ✓ …but the same literal ON A ROW is still flagged
+  ✓ a row list survives .filter()/.slice() aliasing
+  ✓ never reads its own documentation
+  ✓ ignores an interpolation (only literals are checkable)
+  ✓ selectArgs keeps a nested embed inside its own select
+  ✓ rowVariables seeds from the destructured query result and follows the alias
+  ✓ a row from a table with NO CHECK on that column is not judged by another table's
+
+[repo scan]
+  · 5472 files scanned · 1020 enum columns across 502 tables
+  · in-memory detector denominator: 2783 files that both .from() an enum table and could compare in the same file
+  ✓ no NEW literal outside a live CHECK vocabulary (0 total, 0 baselined)
+  ✓ the baseline only shrinks (0 retired this run)
+  ✓ no NEW in-memory comparison against a value the column can never hold (19 total, 17 baselined)
+  ✓ POSITIVE CONTROL: a value no migration declares is never read as queued
+  ✓ the in-memory baseline only shrinks (0 retired this run)
+
+[code-side vocabularies mirrored by a CHECK]
+  ✓ agent_action_ledger.reason_code: ACTION_REASON_CODES (24) == live CHECK (24)
+  ✓ saved_properties.last_verified_source: SAVED_HOME_VERIFICATION_SOURCES (4) == live CHECK (4)
+  ✓ signature_requests.request_status: SIGNATURE_REQUEST_STATUSES (8) == live CHECK (8)
+  ✓ qr_codes.retired_reason: QR_RETIRED_REASONS (2) == live CHECK (2)
+  ✓ qr_scan_events.traffic_class: QR_TRAFFIC_CLASSES (3) == live CHECK (3)
+  ✓ qr_scan_events.device_class: QR_DEVICE_CLASSES (4) == live CHECK (4)
+  ✓ trid_disclosure_receipts.sender_role: TRID_SENDER_ROLES (2) == live CHECK (2)
+  ✓ trid_disclosure_receipts.delivery_method: TRID_DELIVERY_METHODS (7) == live CHECK (7)
+  ✓ trid_disclosure_receipts.receipt_evidence: TRID_RECEIPT_EVIDENCE (5) == live CHECK (5)
+  ✓ trid_disclosure_receipts.source: TRID_RECEIPT_SOURCES (4) == live CHECK (4)
+  ✓ trid_disclosure_receipts.verification_status: TRID_VERIFICATION_STATUSES (3) == live CHECK (3)
+  ✓ trid_disclosure_receipts.transaction_regularity: TRID_TRANSACTION_REGULARITY (2) == live CHECK (2)
+  ✓ trid_disclosure_receipts.lender_new_wait_determination: TRID_NEW_WAIT_DETERMINATIONS (2) == live CHECK (2)
+  ✓ raw_scraped_leads.freshness_verdict: FRESHNESS_VERDICTS (6) == live CHECK (6)
+  ✓ raw_scraped_leads.processing_status: RAW_PROCESSING_STATUSES (14) == live CHECK (14)
+  ✓ provider_monitors.provider: EXA_MONITOR_PROVIDERS (1) == live CHECK (1)
+  ✓ provider_monitors.play_key: PLAY_KEYS (5) == live CHECK (5)
+  ✓ provider_monitors.status: PROVIDER_MONITOR_STATUSES (3) == live CHECK (3)
+  ✓ listing_media.photo_source: LISTING_PHOTO_SOURCES (3) == live CHECK (3)
+  ✓ platform_contract_templates.approval_status: AGREEMENT_APPROVAL_STATUSES (2) == live CHECK (2)
+  ✓ agent_action_ledger.actor_type: ACTION_ACTOR_TYPES (4) == live CHECK (4)
+  ✓ agent_action_ledger.status: ACTION_STATUSES (5) == live CHECK (5)
+  ✓ relationship_edges.from_entity_type: RELATIONSHIP_ENTITY_TYPES (14) == live CHECK (14)
+  ✓ relationship_edges.to_entity_type: RELATIONSHIP_ENTITY_TYPES (14) == live CHECK (14)
+  ✓ relationship_edges.relationship_type: RELATIONSHIP_TYPES (24) == live CHECK (24)
+  ✓ improvement_proposals.subject_kind: PROPOSAL_SUBJECT_KINDS (8) == live CHECK (8)
+  ✓ improvement_proposals.proposer: PROPOSERS (11) == live CHECK (11)
+  ✓ POSITIVE CONTROL: the same comparison flags an invented code with no pending migration
+  ✓ POSITIVE CONTROL: and flags a live value dropped from the code
+  ✓ POSITIVE CONTROL: the constant reader finds the module's list
+
+──────────────────────────────────────────────────
+ RESULT: 80 passed, 0 failed
+ ✅ CHECK_VOCABULARY_PASS — every literal the code writes or filters on is one the database admits
