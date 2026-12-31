@@ -153,9 +153,13 @@ console.log("\n── §disclosure · the footer derives its place from the ONE 
   const inline = files.filter((f) => !/TeammateExplainerReel/.test(f))
   const EDGE_FOOTER = /position: "absolute", bottom: 2[0-9], left: 0, right: 0/
   const EDGE_CORNER = /(bottom|top): 2[0-9], (left|right): 2[0-9]/
+  // Wave 160: ONE end card. An outro that mounts <EndCard> has its footer there (asserted below); one that types its
+  // own must still spread the helper.
+  const footerHeld = (c: string) => /<EndCard\b/.test(c) || /\.\.\.(cinemaDisclosureStyle\(width, height\)|disclosure)\s*[,}]/.test(c)
+  check("CONTROL: an outro with neither the shared card nor the helper is refused", !footerHeld(`<div style={{ position: "absolute", bottom: 40 }}>`))
   for (const f of inline) {
     const c = code(f)
-    check(`${f}: the disclosure footer spreads cinemaDisclosureStyle(width, height)`, /\.\.\.(cinemaDisclosureStyle\(width, height\)|disclosure)\s*[,}]/.test(c))
+    check(`${f}: the disclosure footer spreads cinemaDisclosureStyle(width, height) (its own, or the shared EndCard's)`, footerHeld(c))
     check(`${f}: no typed edge footer / 24 px corner remains`, !EDGE_FOOTER.test(c) && !EDGE_CORNER.test(c))
   }
   const endCard = code("remotion/components/EndCard.tsx")

@@ -199,9 +199,10 @@ async function main() {
   const noCap = plan ? plan(master({ captionScript: "" })) : null
   check("Z17 NEGATIVE a master with no burned-in captions is REFUSED (feed video plays muted)",
     !!noCap && noCap.ok === false && noCap.refused.some((r: string) => /captions/.test(r)), noCap?.refused)
-  const walk = plan ? plan(master({}, BRAND, "PhotoWalkthroughReel")) : null
-  check("Z17 NEGATIVE a composition whose end card runs 3 s is REFUSED as an ad (a brand outro is 2 s at most)",
-    !!walk && walk.ok === false && walk.refused.some((r: string) => /end card runs 3s/.test(r)), walk?.refused)
+  // Wave 160: the reels share the EndCard and its 2 s ad variant; the product promo has no ad variant, so it stays the long case.
+  const walk = plan ? plan(master({}, BRAND, "ProductPromoReel")) : null
+  check("Z17 NEGATIVE a composition whose end card runs longer than 2 s and has no ad variant is REFUSED as an ad",
+    !!walk && walk.ok === false && walk.refused.some((r: string) => /end card runs 4s/.test(r)), walk?.refused)
   const nbNoHook = plan ? plan(master({ hook: "" }, BRAND, "NeighborhoodSpotlightReel")) : null
   const nbHook = plan ? plan(master({}, BRAND, "NeighborhoodSpotlightReel")) : null
   check("Z17 NEGATIVE the neighborhood reel's 3 s brand intro is REFUSED without a hook — and passes once the cover IS the hook",

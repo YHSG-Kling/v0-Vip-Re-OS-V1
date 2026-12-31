@@ -191,7 +191,7 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = (props) => {
   const tokens = cue.words && cue.words.length > 0 ? cue.words.map((w) => w.text) : null
 
   return (
-    <AbsoluteFill style={{ pointerEvents: "none" }}>
+    <AbsoluteFill data-caption="" style={{ pointerEvents: "none" }}>
       <div
         style={{
           position: "absolute",

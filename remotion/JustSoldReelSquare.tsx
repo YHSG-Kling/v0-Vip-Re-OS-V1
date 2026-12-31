@@ -23,17 +23,17 @@
  * advertising a "sold" property that hasn't closed is a regulatory
  * issue in some states.
  */
+import { EndCard } from "./components/EndCard"
 import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, interpolate, Sequence, useCurrentFrame, useVideoConfig } from "remotion"
 import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
 import { compositionBookends } from "../lib/video/duration-model"
 import { SafeImg } from "./components/SafeImg"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 import { mlsNeutralTitle } from "../lib/video/render-cut"
 import { CaptionLayer } from "./components/CaptionLayer"
 import type { CaptionCue } from "../lib/video/caption-plan"
-import { cinemaBadgeSlot, cinemaDisclosureStyle, cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
+import { cinemaBadgeSlot, cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
 import { brollMountWindows, fitBodyVisualPlan, photoSpansAround, type BodyVisualPlan } from "../lib/video/body-visual-model"
 import { PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 
@@ -247,38 +247,16 @@ export const JustSoldReelSquare: React.FC<JustSoldReelSquareProps> = ({
 
       {/* CTA — 10-12s. Seller-intent CTA + agent + EHO. */}
       <Sequence from={COVER + PHOTOS} durationInFrames={CTA}>
-        <AbsoluteFill style={{
-          display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center",
-          padding: 64, textAlign: "center", backgroundColor: brand.primaryColor,
-        }}>
-          <div style={{
-            fontSize: 72, fontWeight: 800, color: "#fff", lineHeight: 1.1, marginBottom: 28,
-          }}>
-            {finalCta}
-          </div>
-          {!mlsClean && brand.agentName && (
-            <div style={{ fontSize: 40, color: brand.accentColor, fontWeight: 700 }}>{brand.agentName}</div>
-          )}
-          {!mlsClean && brand.agentPhone && (
-            <div style={{ fontSize: 32, color: "#fff", opacity: 0.85, marginTop: 12 }}>
-              {brand.agentPhone}
-            </div>
-          )}
-          {disclosure && (
-            /* Wave 89 — the disclosure on the safe bottom inset at the caption
-               step (cinemaDisclosureStyle); it was a 24 px corner in 16 px type. */
-            <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height), color: "#fff" }}>
-              {disclosure}
-            </div>
-          )}
-          <QrOutroBadge
-            mlsClean={mlsClean}
-            qrCodeDataUrl={qrCodeDataUrl}
-            caption={qrCaption ?? "Scan to list with me"}
-            primaryColor={brand.primaryColor}
-            accentColor={brand.accentColor}
-          />
-        </AbsoluteFill>
+        {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
+        <EndCard
+          brand={brand}
+          headline={finalCta}
+          subline={brand.agentName}
+          detail={qrCodeDataUrl && !mlsClean ? null : (brand.agentPhone)}
+          qrCodeDataUrl={qrCodeDataUrl}
+          qrCaption={qrCaption ?? "Scan to list with me"}
+          mlsClean={mlsClean}
+        />
       </Sequence>
 
       <Sequence from={durationInFrames - 1} durationInFrames={1}>
