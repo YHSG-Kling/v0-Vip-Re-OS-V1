@@ -925,7 +925,7 @@ const CAPS: Cap[] = [
     src: SRC_160, keys: ["md:book_publishing"], covers: [],
     chain: "buildKdpPackage (lib/lead-magnets/book-publishing-produce.ts)",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M2", verify: "source inspection", lane: "W160", owner: "none", priority: 68,
-    ev: [["lib/lead-magnets/book-publishing-produce.ts", 222, "buildKdpPackage", "d"], ["app/actions/lead-magnets-actions.ts", 663, "buildKdpPackage", "c"]],
+    ev: [["lib/lead-magnets/book-publishing-produce.ts", 212, "buildKdpPackage", "d"], ["app/actions/lead-magnets-actions.ts", 663, "buildKdpPackage", "c"]],
     note: "Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Publishing is owner-held." },
   { id: "ctv", wave: 160, band: "160", req: "CTV: a spot is staged and launched only under approval and budget.",
     src: SRC_160, keys: ["md:ads_ctv_chatgpt_autonomous_lane"], covers: [],

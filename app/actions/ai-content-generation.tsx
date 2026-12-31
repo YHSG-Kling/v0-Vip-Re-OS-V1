@@ -2,7 +2,7 @@
 import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
-import { generateAIResponse } from "@/lib/ai"
+import { generateAIResponse } from "@/lib/ai/models"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"

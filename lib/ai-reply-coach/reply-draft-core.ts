@@ -27,7 +27,7 @@ import "server-only"
  * listing), so even a trusted caller cannot pull a foreign row into the prompt.
  */
 
-import { generateAIResponse }  from "@/lib/ai"
+import { generateAIResponse }  from "@/lib/ai/models"
 import { createServiceClient } from "@/lib/supabase/service"
 import { applyBrandVoice }     from "@/lib/kernel/brand-voice"
 import { processKernelEvent }  from "@/lib/kernel/notification-engine"

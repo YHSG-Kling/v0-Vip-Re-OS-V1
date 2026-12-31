@@ -20,7 +20,7 @@
  * and use brokerageName text in the prompt instead.
  */
 
-import { logoFileReadable, LOGO_UNREADABLE } from "@/lib/branding/logo-readable"
+import { logoStorage, logoFileReadable, LOGO_UNREADABLE } from "@/lib/branding/logo-readable"
 import "server-only"
 // Was `import { put } from "@vercel/blob"`. Survivor:
 // lib/remotion/media-host.ts#hostRenderedMedia → Supabase `agent-media`, which
@@ -335,7 +335,7 @@ async function generateImageBehindTheDoor(input: GenerateImageInput): Promise<Ge
   if (logoUrl && !skipLogo) {
     try {
       const before = finalImageBytes
-      finalImageBytes = await compositeLogoOntoImage(finalImageBytes, logoUrl)
+      finalImageBytes = await compositeLogoOntoImage(finalImageBytes, logoUrl, input.brand?.brokerageId ?? input.spend?.brokerageId ?? null)
       if (finalImageBytes !== before) marker = logoMarker(logoUrl)
     } catch {
       return { success: false, errorCode: "unknown", error: LOGO_UNREADABLE, cost: price.costUsd, costBasis: price.costBasis, booked }
@@ -389,12 +389,12 @@ async function generateImageBehindTheDoor(input: GenerateImageInput): Promise<Ge
  * OI-W160-13 — put a business's logo on an image that already exists (a coordinated post's picture or carousel slide).
  * STRICT, unlike the best-effort composite at generation: any failure says why and returns no URL, so the caller holds the piece.
  */
-export async function brandFinishedImage(a: { imageUrl: string; logoUrl: string; path: string }): Promise<{ ok: true; url: string } | { ok: false; why: string }> {
+export async function brandFinishedImage(a: { imageUrl: string; logoUrl: string; path: string; brokerageId: string | null }): Promise<{ ok: true; url: string } | { ok: false; why: string }> {
   try {
     const res = await callConnector<Buffer>({ connector: "asset-download", baseUrl: "", path: "", url: a.imageUrl, method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 20_000 })
     if (!res.ok || !res.data) return { ok: false, why: "the picture could not be downloaded" }
     const base = Buffer.from(res.data)
-    const out = await compositeLogoOntoImage(base, a.logoUrl, "top")
+    const out = await compositeLogoOntoImage(base, a.logoUrl, a.brokerageId, "top")
     if (out === base) return { ok: false, why: "the logo file could not be downloaded" }
     return { ok: true, url: await hostRenderedMedia(createServiceClient(), a.path, out, "image/png", "agent-media") }
   } catch (e) {
@@ -406,14 +406,10 @@ export async function brandFinishedImage(a: { imageUrl: string; logoUrl: string;
 // Logo compositing via Sharp
 // ---------------------------------------------------------------------------
 
-async function compositeLogoOntoImage(imageBytes: Buffer, logoUrl: string, corner: "bottom" | "top" = "bottom"): Promise<Buffer> {
-  // Fetch the logo through the gateway (absolute-url download)
-  const logoRes = await callConnector<Buffer>({
-    connector: "asset-download", baseUrl: "", path: "", url: logoUrl,
-    method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 20_000,
-  })
-  if (!logoRes.ok || !logoRes.data) throw new Error("logo unreadable")
-  const logoBytes = logoRes.data
+async function compositeLogoOntoImage(imageBytes: Buffer, logoUrl: string, brokerageId: string | null, corner: "bottom" | "top" = "bottom"): Promise<Buffer> {
+  // THE ONE logo read (lib/branding/logo-readable.ts logoStorage): our bucket, the tenant's own folders, never a fetched URL.
+  const logoBytes = await logoStorage.read(logoUrl, brokerageId)
+  if (!logoBytes) throw new Error("logo unreadable")
 
   // Get the base image metadata to know its dimensions
   const baseMeta = await sharp(imageBytes).metadata()

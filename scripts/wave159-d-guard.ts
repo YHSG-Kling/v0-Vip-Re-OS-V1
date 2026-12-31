@@ -135,6 +135,8 @@ const BY_SPEC: Record<string, string> = {
     ? `export * from ${real("lib/buyer-consultation/consultation-render.ts")}; export async function renderBuyerConsultationSlides(id){ globalThis.__W159D.buyerRenders.push(id); return { rendered: 0, skipped: 0 } }`
     : "export const BUYER_SECTION_SEQUENCE = []; export async function renderBuyerConsultationSlides(){ return {} }",
 }
+// FIXTURE MOVED (wave 160, union budget): the doors are imported from lib/ai/models, not the lib/ai barrel.
+BY_SPEC["@/lib/ai/models"] = BY_SPEC["@/lib/ai"]
 // The drip's SECTION renders and narration are counted stubs; everything else section-render exports (the meeting reel producer,
 // the premeeting market facts) is the REAL module.
 const RELATIVE_STUBS: Record<string, string> = {
