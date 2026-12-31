@@ -443,8 +443,24 @@ async function sectionR() {
   const cues = lines.map((text, i) => ({ text, fromFrame: i * 70 }))
   const cuts = shotCutFrames(cues, names.slice(1))
   check("each shot cuts on the cue that names it (the kitchen on 'The kitchen')", !!cuts && cuts.every((f, i) => cues.find((c) => c.fromFrame === f)!.text.includes(names[i + 1])), cuts)
+  // PB r14: the cut is the NAMING WORD of the alignment, never the cue's start and never a neighbour's.
+  const { buildCaptionPlan, PHOTO_WIPE_FRAMES } = await import("../lib/video/caption-plan")
+  const characters = [...lines.join(" ")]
+  const alignment = { characters, character_start_times_seconds: characters.map((_, i) => i * 0.07), character_end_times_seconds: characters.map((_, i) => i * 0.07 + 0.07) }
+  const timed = buildCaptionPlan(alignment, 3000, 30, { maxWordsPerCue: 6, phrases: true }).cues
+  const spoken = lines.join(" ")
+  const truth = names.slice(1).map((n) => Math.round((spoken.indexOf(`The ${n}.`) + 4) * 0.07 * 30))
+  const lands = (got: number[] | null) => !!got && got.length === truth.length && got.every((f, i) => f <= truth[i] && truth[i] - f <= PHOTO_WIPE_FRAMES)
+  const onAlignment = shotCutFrames(timed, names.slice(1))?.map((f) => f - PHOTO_WIPE_FRAMES) ?? null
+  check("every cut starts at most 3 frames before the word that names its photo, never after it", PHOTO_WIPE_FRAMES <= 3 && lands(onAlignment), { onAlignment, truth })
+  const cueStart = (f: number) => timed.findIndex((c, i) => c.fromFrame <= f && (timed[i + 1]?.fromFrame ?? 1e9) > f)
+  check("control: cuts shifted by one cue are caught", !lands(onAlignment!.map((f) => timed[cueStart(f) + 1]?.fromFrame ?? f + 90)) && !lands(onAlignment!.map((f) => timed[Math.max(0, cueStart(f) - 1)].fromFrame)))
+  const { buildPromoProps } = await import("../lib/video/promo-composition")
+  const labelled = buildPromoProps({ choice: { compositionId: "JustListedReel" }, facts: { address: "1 A St", city_state: "B, ST", price: "$1", images: ["a", "b"], photoLabels: { b: "entry" } }, brand: {}, voiceoverUrl: null, qrCodeDataUrl: null, qrCaption: "", hook: "Just listed" } as never)
+  check("the reel is told what each photo shows (buildPromoProps carries photoLabels)", (labelled.inputProps as { photoLabels?: Record<string, string> }).photoLabels?.b === "entry", labelled.compositionId)
   check("control: a name the narration never says gives no word cuts", shotCutFrames(cues, ["pool"]) === null)
   check("source: the composition cuts on those frames", /shotCutFrames\(props\.captionsCues/.test(src("remotion/JustListedReel.tsx")))
+  check("source: lines spoken over a held cover are lifted above its title", /frame < coverCaptionsUntil \? 63/.test(src("remotion/JustListedReel.tsx")))
   check("source: both writing prompts carry the fair-housing floor", ["render-just-listed", "render-newsletter-video"].every((r) => /\$\{FAIR_HOUSING_WRITING_FLOOR\.join/.test(src(`app/api/internal/remotion/${r}/route.ts`))))
   // The limiter, on real files (the mixer's trim applies exactly this filter).
   const { masterTrimFilter, masterTrimGainDb } = await import("../lib/remotion/music-filter-graph")
@@ -576,6 +592,8 @@ async function y() {
 
 const SECTIONS: Record<string, () => Promise<void>> = { y, x, d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["r", "lib/video/caption-plan.ts", "s.at <= at + 4)!.frame", "s.at <= at - 1)!.frame"],
+  ["r", "lib/video/promo-composition.ts", "photoLabels:   i.facts.photoLabels,", ""],
   ["y", "lib/video/body-visual-model.ts", '(height / width >= 1.7 ? "bottom-left" : "bottom-right")', '(height / width >= 1.7 ? "top-left" : "bottom-right")'],
   ["x", "lib/video/duration-model.ts", "return (plan.durationInFrames - adTrimFrames(composition.composition_id, props)) / Math.max(1, plan.fps)", "return plan.durationInFrames / Math.max(1, plan.fps)"],
   ["x", "app/api/internal/remotion/render-just-listed/route.ts", "musicAfterStitch: hybrid && !demo,", "musicAfterStitch: hybrid,"],
