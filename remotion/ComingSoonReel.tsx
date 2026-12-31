@@ -270,10 +270,12 @@ export const ComingSoonReel: React.FC<ComingSoonReelProps> = ({
           qrCaption={qrCaption ?? "Scan to see the listing"}
           mlsClean={mlsClean}
         />
-        {/* The presenter disclosure rides the card it appears on (remotion/components/AdPlacementChrome.tsx). */}
-        <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={showEho}
-          accentColor={brand.accentColor} hiddenFromFrame={CTA} presenterDisclosure={presenterDisclosureOf({ presenter })} />
       </Sequence>
+
+      {/* The presenter speaks in the body, so the line stands from the first frame to the end card (PB r15: it was
+          mounted inside the end card's own window, where the presenter no longer is). */}
+      <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={showEho}
+        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} presenterDisclosure={presenterDisclosureOf({ presenter })} />
 
       <Sequence from={durationInFrames - 1} durationInFrames={1}>
         <AbsoluteFill />

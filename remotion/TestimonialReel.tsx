@@ -47,7 +47,8 @@ import { SafeImg } from "./components/SafeImg"
 import { ContextCueRow } from "./_BrollLayer"
 import { CaptionLayer } from "./components/CaptionLayer"
 import type { CaptionCue } from "../lib/video/caption-plan"
-import { AdPlacementChrome, HookHeadline } from "./components/AdPlacementChrome"
+import { cinemaFrame } from "../lib/video/cinema-finish"
+import { AdPlacementChrome, HookHeadline, presenterLineBand } from "./components/AdPlacementChrome"
 import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export interface TestimonialReelProps {
@@ -247,6 +248,8 @@ export const TestimonialReel: React.FC<TestimonialReelProps> = ({
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           padding: 64, textAlign: "center",
           ...(height / width >= 1.7 && (avatarVideoUrl || agentPhotoUrl) ? { paddingBottom: narratorReserve(width, height, narratorBoxSize(240, avatarVideoTransparent === true && !!avatarVideoUrl)) } : {}),
+          // The name card starts under the AI line.
+          ...(height / width >= 1.7 && presenterDisclosureOf({ presenter, avatarVideoUrl }) ? { paddingTop: cinemaFrame(width, height).safe.top + presenterLineBand(width, height, !!placement) } : {}),
         }}>
           {(avatarVideoUrl || agentPhotoUrl) && (
             <AvatarPIP {...{ avatarVideoUrl: avatarVideoUrl ?? null, agentPhotoUrl: agentPhotoUrl ?? null, agentName, avatarVideoTransparent, avatarDurationSeconds }}

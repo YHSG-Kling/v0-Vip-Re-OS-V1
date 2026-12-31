@@ -20,7 +20,7 @@
  */
 import React from "react"
 import { useCurrentFrame, useVideoConfig, interpolate } from "remotion"
-import { adPlacementOf } from "../../lib/remotion/composition-geometry"
+import { adPlacementOf, presenterDisclosureOf } from "../../lib/remotion/composition-geometry"
 import { cinemaFrame } from "../../lib/video/cinema-finish"
 
 export interface AdPlacementChromeProps {
@@ -42,17 +42,22 @@ export interface AdPlacementChromeProps {
   presenterDisclosure?: string | null; instant?: boolean /* true → on the first frame too (the poster) */
 }
 
+/** How far below the safe top this layer reaches (the line, and the lockup of a placed cut): top content starts under it. */
+export const presenterLineBand = (width: number, height: number, placed: boolean): number =>
+  Math.round(Math.min(width, height) * ((height > width ? 0.105 : 0.065) + (placed ? (height > width ? 0.11 : 0.065) : 0)))
+
 export const AdPlacementChrome: React.FC<AdPlacementChromeProps> = ({
   placement, brokerageName, showEhoMark, accentColor, hiddenFromFrame, sourceLine, offsetTop = 0, presenterDisclosure, instant,
 }) => {
   const frame = useCurrentFrame()
-  const { width, height } = useVideoConfig()
+  const { width, height, props: renderProps } = useVideoConfig()
   const placed = !!adPlacementOf({ placement })
-  const disclosure = String(presenterDisclosure ?? "").trim()
+  // The caller's line, else the one the RENDER's own props call for (an avatar clip nobody staged a presenter for).
+  const disclosure = String(presenterDisclosure ?? presenterDisclosureOf(renderProps) ?? "").trim()
   if (!placed && !disclosure) return null
   if (frame >= hiddenFromFrame) return null
   const { safe, type } = cinemaFrame(width, height)
-  const fade = instant ? 1 : interpolate(frame, [0, 8], [0.0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+  const fade = instant || disclosure ? 1 : interpolate(frame, [0, 8], [0.0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   const name = String(brokerageName ?? "").trim()
   const eho = showEhoMark ?? true
   // A name a phone viewer can read (at least 2.5% of the frame), and the fair-housing words under it on an upright frame.
@@ -94,7 +99,7 @@ export const AdPlacementChrome: React.FC<AdPlacementChromeProps> = ({
           padding: `${Math.round(type.caption * 0.22)}px ${Math.round(type.caption * 0.5)}px`,
           borderRadius: Math.round(type.caption * 0.25),
           backgroundColor: "rgba(10, 16, 24, 0.62)",
-          color: "#fff", fontSize: Math.round(type.caption * 0.6), fontWeight: 600, letterSpacing: 0.4,
+          color: "#fff", fontSize: upright ? Math.max(Math.round(type.caption * 0.6), Math.ceil(width * 0.028)) : Math.round(type.caption * 0.6), fontWeight: 600, letterSpacing: 0.4,
           lineHeight: 1.25, maxWidth: width - safe.left - safe.right,
         }}>
           {disclosure}
