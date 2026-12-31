@@ -1518,7 +1518,7 @@ export async function generateVideoScript(params: {
   }
 
   try {
-    const { generateAIResponse } = await import("@/lib/ai")
+    const { generateAIResponse } = await import("@/lib/ai/models")
     const complianceBlocks = await buildComplianceSystemBlocks(auth.brokerageId)
 
     const purposeDescriptions: Record<string, string> = {

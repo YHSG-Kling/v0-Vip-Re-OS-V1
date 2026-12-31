@@ -227,9 +227,10 @@ export async function brandChatgptImage(brokerageId: string, photoUrl: string, l
   if (photoUrl.includes("/ad-branded/")) return photoUrl
   try {
     const { approvedImageBytes, withLogo } = await import("./connectors/meta")
-    const [photo, logo] = [await approvedImageBytes(photoUrl), await approvedImageBytes(logoUrl)]
-    if (!photo.ok || !logo.ok) return null
-    const buffer = Buffer.from(await withLogo(photo.base64, logo.base64), "base64")
+    const { logoStorage } = await import("@/lib/branding/logo-readable")
+    const [photo, logo] = [await approvedImageBytes(photoUrl), await logoStorage.read(logoUrl, brokerageId)]
+    if (!photo.ok || !logo) return null
+    const buffer = Buffer.from(await withLogo(photo.base64, logo.toString("base64")), "base64")
     const png = buffer[0] === 0x89
     const { uploadBufferToBucket } = await import("@/lib/storage/buckets")
     const { createHash } = await import("node:crypto")

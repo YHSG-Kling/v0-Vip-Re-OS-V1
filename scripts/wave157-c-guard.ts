@@ -87,6 +87,8 @@ export async function graphGet(token, path, params){ const s = ${S}; s.calls.pus
   "@/lib/kernel/adapters/compliance": "export async function evaluateKernelOutbound(){ return { blocked: false } }; export function isComplianceBlocked(r){ return !!(r && r.blocked) }; export function getComplianceReason(){ return null }",
   "@/lib/identity/get-agent-context": `export async function getAgentContext(){ const s = ${S}; if (!s.user || !s.svc) return { isAuthenticated: false }; const u = s.svc.tables.users.find((x) => x.id === s.user); return u ? { isAuthenticated: true, userId: u.id, brokerageId: u.brokerage_id, userType: u.user_type, agentId: null, teamId: u.team_id } : { isAuthenticated: false } }`,
 }
+// FIXTURE MOVED (wave 160, union budget): the doors are imported from lib/ai/models, not the lib/ai barrel.
+STUBS["@/lib/ai/models"] = STUBS["@/lib/ai"]
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
   return null

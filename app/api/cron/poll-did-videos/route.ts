@@ -360,6 +360,7 @@ export async function GET(request: NextRequest) {
                 brokerageLicenseState: brokerage?.license_state ?? null,
                 teamName,
                 logoUrl:               teamLogoUrl ?? brokerage?.logo_url ?? null,
+                brokerageId:           video.brokerage_id ?? null, // whose folders the logo must sit in
               }
 
               const { compositeVideoAttribution, compositeExplainerVideo, concatIntroOutro, compositeBrollCutaways } =

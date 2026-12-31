@@ -218,7 +218,7 @@ const DEFAULT_RET: Record<string, unknown> = {
   "@/lib/kernel/compliance/check-suppression#checkSuppression": async () => ({ suppressed: false }),
   "@/lib/kernel/reputation#createReviewRequest": async () => ({ success: true, requestId: "rr-fixture" }),
   "@/lib/video/script-compliance#escalateScriptToHumanReview": async () => ({ ok: true, reviewId: "review-fixture" }),
-  "@/lib/ai#generateAIResponse": async () => ({ text: FAIR_HOUSING_SPECIMEN }),
+  "@/lib/ai/models#generateAIResponse": async () => ({ text: FAIR_HOUSING_SPECIMEN }),
   "@/lib/ai/generate#bookedGenerateObject": () => async (...a: unknown[]) => G.__F5.hit("model", "generateObject", a) ?? { object: { segments: [] } },
   "@/lib/external/apify-client#scrapeRedditPosts": async () => ({ posts: [], cost: 0.5 }),
   "@/lib/vendor-governance/budget-gate#checkVendorBudget": async () => ({ allowed: true, degraded: false }),
@@ -346,7 +346,7 @@ async function sectionVideo(): Promise<void> {
     hits("escalateScriptToHumanReview") === 1 && r?.complianceHold === true && /Compliance HOLD/.test(String(r?.complianceWarnings?.[0] ?? "")),
     { escalated: hits("escalateScriptToHumanReview"), hold: r?.complianceHold, first: r?.complianceWarnings?.[0] })
   reset(); as(U.AGA1)
-  G.__F5.ret["@/lib/ai#generateAIResponse"] = async () => ({ text: "Welcome to this bright three-bedroom home with a renovated kitchen and a large yard." })
+  G.__F5.ret["@/lib/ai/models#generateAIResponse"] = async () => ({ text: "Welcome to this bright three-bedroom home with a renovated kitchen and a large yard." })
   r = await quiet(() => mod.generateVideoScript({ purpose: "just_listed", persona: "first_time_buyer", tone: "warm", length: "30s" }))
   check("VID-1 POSITIVE CONTROL: a clean script is NOT escalated and not held", hits("escalateScriptToHumanReview") === 0 && r?.success === true && r?.complianceHold !== true, r)
 
