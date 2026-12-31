@@ -547,12 +547,17 @@ async function x() {
   const over = { integratedLufs: -14.2, truePeakDbtp: -0.8 }, trim = masterTrimFilter(over, masterTrimGainDb(over))
   check("a master on target whose true peak is over -1 dBTP is turned down under it", trim.gainDb <= -0.3 && over.truePeakDbtp + trim.gainDb <= -1, trim)
   check("a demo listing cut, which is never stitched, gets its music bed at the finish", /musicAfterStitch: hybrid && !demo,/.test(code("app/api/internal/remotion/render-just-listed/route.ts")))
+  const { renderedCompositionSeconds } = await import("../lib/video/duration-model")
+  const { geometryFor } = await import("../lib/remotion/composition-geometry")
+  const geo = { composition_id: "JustListedReel", ...geometryFor("JustListedReel")! }
+  check("the finish times an ad cut 2 s shorter, so its music fade lands inside the file", renderedCompositionSeconds(geo, {}) - renderedCompositionSeconds(geo, { adCut: true }) === 2)
   const card = code("remotion/components/EndCard.tsx")
   check("the ad card drops the agent row, the action and the code", /!mlsClean && !ad && \(/.test(card))
 }
 
 const SECTIONS: Record<string, () => Promise<void>> = { x, d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["x", "lib/video/duration-model.ts", "return (plan.durationInFrames - adTrimFrames(composition.composition_id, props)) / Math.max(1, plan.fps)", "return plan.durationInFrames / Math.max(1, plan.fps)"],
   ["x", "app/api/internal/remotion/render-just-listed/route.ts", "musicAfterStitch: hybrid && !demo,", "musicAfterStitch: hybrid,"],
   ["x", "lib/remotion/music-filter-graph.ts", "if (measured.truePeakDbtp > m.truePeakDbtp) return", "if (false) return"],
   ["x", "lib/video/media-variant-contract.ts", "compositionBookends(master.compositionId, { adCut: true })", "compositionBookends(master.compositionId)"],
