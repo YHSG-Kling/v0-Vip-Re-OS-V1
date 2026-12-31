@@ -195,6 +195,39 @@ async function sellerListing(svc: SupabaseClient, input: DispatchPacketInput): P
   return error ? { ok: false } : { ok: true, listing: data as SellerListing | null }
 }
 
+/** The spouse's own page: who sells what under which contract, the state's recital and term, and signature, name and date lines.
+ *  The provider anchors are printed in white on their lines, so no token shows. */
+export async function spouseJoinderPage(svc: SupabaseClient, input: DispatchPacketInput, spouse: { name: string }): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: string }> {
+  const refused = (what: string) => ({ ok: false as const, error: `${what} could not be read, so the spouse's page was not written and nothing was sent.` })
+  const [firm, listing, offer] = await Promise.all([
+    svc.from("brokerages").select("name").eq("id", input.brokerageId).maybeSingle(),
+    input.listingId ? svc.from("listings").select("state, seller_contact_id").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    input.recordId ? svc.from("offers").select("created_at").eq("id", input.recordId).eq("brokerage_id", input.brokerageId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+  ])
+  if (listing.error || offer.error) return refused("The property and contract")
+  const home = listing.data as { state?: string | null; seller_contact_id?: string | null } | null
+  let sellers = input.signers.filter((x) => x.role === "seller" || x.role === "co_seller").map((x) => x.name.trim()).filter(Boolean)
+  if (!sellers.length && home?.seller_contact_id) {
+    const { data: c, error } = await svc.from("contacts").select("first_name, last_name").eq("id", home.seller_contact_id).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (error) return refused("The seller's name")
+    sellers = [`${(c as any)?.first_name ?? ""} ${(c as any)?.last_name ?? ""}`.trim()].filter(Boolean)
+  }
+  if (!sellers.length) return refused("The seller's name")
+  const made = (offer.data as { created_at?: string | null } | null)?.created_at
+  const { spouseJoinderTerm } = await import("@/lib/compliance/signature-completeness")
+  const term = spouseJoinderTerm(home?.state ?? null)
+  const seller = sellers.join(" and ")
+  const { renderClientPdf } = await import("@/lib/documents/client-pdf")
+  const bytes = await renderClientPdf({
+    title: term.title, subtitle: input.propertyAddress, brand: { brokerageName: String((firm.data as { name?: string } | null)?.name ?? "Real estate brokerage") },
+    sections: [
+      { heading: "The sale", paragraphs: [`Seller: ${seller}`, `Spouse: ${spouse.name}`, `Property: ${input.propertyAddress}`, `Contract: purchase offer${made ? ` dated ${new Date(made).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}` : ""}${input.recordId ? `, reference ${input.recordId.slice(-12).toUpperCase()}` : ""}`] },
+      { heading: "Statement of the spouse", paragraphs: [term.recital(spouse.name, seller)], signatureLines: [{ label: "Signature of spouse", anchor: "/spouse_signature/" }, { label: "Printed name", value: spouse.name }, { label: "Date", anchor: "/spouse_date/" }] },
+    ],
+  })
+  return { ok: true, bytes }
+}
+
 /**
  * THE SPOUSE SIGNS THE PAPERS (wave 160, pilot A). On a paper the seller signs, a spouse the agent named as required is added as a
  * signer, and any spouse signer gets a signature block of their own: a page with its anchors, since the form has no spouse line.
@@ -207,15 +240,14 @@ export async function withSpouseSigner(svc: SupabaseClient, input: DispatchPacke
     if (!read.ok) return { ok: true, input } // the hold that follows refuses on the same unread listing
     const fact = read.listing?.metadata?.spouse_joinder
     const { SPOUSAL_JOINDER_STATES } = await import("@/lib/compliance/signature-completeness")
-    const state = String(read.listing?.state ?? "").trim().toUpperCase()
+    const state = (await import("@/lib/offers/regional-closing-costs")).normalizeStateCode(read.listing?.state)
     if (fact?.fact === "married" && fact.spouse_name && fact.spouse_email && (!state || SPOUSAL_JOINDER_STATES[state])) signers = [...signers, { name: fact.spouse_name, email: fact.spouse_email, role: "spouse" }]
   }
   const spouse = signers.find((s) => s.role === "spouse")
   if (!spouse || input.documents.length === 0) return { ok: true, input: { ...input, signers } }
-  // the one client PDF renderer (lib/documents/client-pdf.ts); the anchors are its text, so a provider can place the fields
-  const { data: firm } = await svc.from("brokerages").select("name").eq("id", input.brokerageId).maybeSingle()
-  const { renderClientPdf } = await import("@/lib/documents/client-pdf")
-  const bytes = await renderClientPdf({ title: "Spouse joinder", subtitle: input.propertyAddress, brand: { brokerageName: String((firm as { name?: string } | null)?.name ?? "Real estate brokerage") }, sections: [{ paragraphs: [`${spouse.name} joins in this agreement for ${input.propertyAddress}.`, "Signature: /spouse_signature/", "Date: /spouse_date/"] }] })
+  const paper = await spouseJoinderPage(svc, input, spouse)
+  if (!paper.ok) return { ok: false, error: paper.error }
+  const bytes = paper.bytes
   const path = `${input.brokerageId}/spouse-joinder/${crypto.randomUUID()}.pdf`
   const { error } = await svc.storage.from(FORMS_BUCKET).upload(path, bytes, { contentType: "application/pdf" })
   if (error) return { ok: false, error: `The spouse's signature page could not be saved (${error.message}), so nothing was sent.` }

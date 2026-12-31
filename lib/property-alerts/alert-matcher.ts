@@ -46,7 +46,8 @@ export interface AlertProperty {
 // A property alert goes ONLY on the buyer's own saved search AND a listing CONFIRMED current. "Confirmed" means a positive
 // statement: our own board read under its active lifecycle stages, or the source's own status word naming an active listing with
 // no removal date. A listing whose status is unknown is NOT confirmed — it is reported as unconfirmed, never mailed as current.
-const CURRENT_STATUS = /^(active|active under contract|coming soon|new|for sale|price change|back on market|available)$/i
+// OWNER RULING: "active under contract … means that there are contigecies that need to be cleared first" — not current for a buyer.
+const CURRENT_STATUS = /^(active|coming soon|new|for sale|price change|back on market|available)$/i
 
 /** PURE — is this alert match CONFIRMED to be a current listing? Returns the reason it is not, or null when it is. */
 export function currentListingProblem(p: Pick<AlertProperty, "listing_status" | "removed_at" | "current_basis">): string | null {
