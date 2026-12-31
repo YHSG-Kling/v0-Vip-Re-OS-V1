@@ -35,7 +35,7 @@ import { contrastRatio } from "../../lib/kernel/newsletter/section-types"
 import { safeInsets } from "../../lib/video/body-visual-model"
 import { cinemaDisclosureStyle } from "../../lib/video/cinema-finish"
 import { SafeImg } from "./SafeImg"
-import { QrOutroBadge } from "./QrOutroBadge"
+import { QrOutroBadge, shouldRenderQrBadge } from "./QrOutroBadge"
 
 export interface EndCardBrand {
   primaryColor: string
@@ -53,6 +53,8 @@ export interface EndCardBrand {
 
 export interface EndCardProps {
   brand: EndCardBrand
+  /** A consented presenter clip, shown where the headshot goes. */
+  presenterClip?: React.ReactNode
   /** The big line — a CTA, the brokerage name, "Open the email", "Thank you". */
   headline: string
   /** Accent-coloured line under the headline (agent name, "for this week's full digest"). */
@@ -119,25 +121,27 @@ const EhoMark: React.FC<{ size: number }> = ({ size }) => (
 
 export const EndCard: React.FC<EndCardProps> = ({
   brand, headline, subline, detail, footer, fontFamily, qrCodeDataUrl, qrCaption, mlsClean, showQr = true,
-  background, fadeInFrames = 15, mlsNumber, photoSource,
+  background, fadeInFrames = 15, mlsNumber, photoSource, presenterClip,
 }) => {
   const frame = useCurrentFrame()
-  const { width, height } = useVideoConfig()
+  const { width, height, props: videoProps } = useVideoConfig()
+  // The paid-ad variant (2 s): lockup and band only. The platform's own button is the call to action.
+  const ad = (videoProps as { adCut?: boolean } | undefined)?.adCut === true
   const { zone, lead, contact, small } = outroZones(width, height)
   const colors = outroColors(brand.primaryColor, brand.accentColor)
   const font = fontFamily ?? "system-ui, -apple-system, sans-serif"
   // fadeInFrames 0 = the lockup is complete on the first frame; the rest follow it in.
   const enter = (at: number): React.CSSProperties => {
-    const t = fadeInFrames <= 0 && at === 0 ? 1 : interpolate(frame, [at, at + 10], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) })
+    const t = ad || (fadeInFrames <= 0 && at === 0) ? 1 : interpolate(frame, [at, at + 10], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) })
     return { opacity: t, translate: `0 ${Math.round((1 - t) * 24)}px` }
   }
   const eho = brand.showEhoMark ?? true
   const ai = aiDisclosure(photoSource)
   const extra = footer && footer !== brand.brokerageName ? footer : null
-  const band = [brand.licenseLine, mlsNumber ? `MLS# ${mlsNumber}` : null, extra].filter(Boolean).join(" · ")
+  const band = [mlsClean ? null : brand.licenseLine, mlsNumber ? `MLS# ${mlsNumber}` : null, mlsClean ? null : extra].filter(Boolean).join(" · ")
   const who = subline && subline !== brand.brokerageName ? subline : null
   const face = brand.agentPhotoUrl && brand.agentPhotoConsent ? brand.agentPhotoUrl : null
-  const badge = showQr && !detail && qrCodeDataUrl && !mlsClean
+  const badge = showQr && !detail && shouldRenderQrBadge({ qrCodeDataUrl, mlsClean })
   // The band is the frame's disclosure footer: on the safe bottom inset, with room for four lines kept above it.
   const foot = cinemaDisclosureStyle(width, height)
   const banded = footer !== null && (eho || !!band || !!ai)
@@ -154,11 +158,11 @@ export const EndCard: React.FC<EndCardProps> = ({
             {brand.brokerageName && <div data-el="brokerage" style={{ ...enter(brand.logoUrl ? 4 : 0), fontSize: lead, fontWeight: 800, lineHeight: 1.12, maxWidth: "100%" }}>{brand.brokerageName}</div>}
           </div>
         )}
-        {!mlsClean && (
+        {!mlsClean && !ad && (
           <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
-            {(who || face) && (
+            {(who || face || presenterClip) && (
               <div data-el="agent" style={{ ...enter(8), display: "flex", alignItems: "center", gap: 24 }}>
-                {face && <SafeImg src={face} style={{ width: contact * 3, height: contact * 3, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%" }} />}
+                {presenterClip ? <div style={{ width: contact * 3, height: contact * 3, borderRadius: 999, overflow: "hidden" }}>{presenterClip}</div> : face && <SafeImg src={face} style={{ width: contact * 3, height: contact * 3, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%" }} />}
                 {who && <div style={{ fontSize: contact, fontWeight: 600 }}>{who}</div>}
               </div>
             )}

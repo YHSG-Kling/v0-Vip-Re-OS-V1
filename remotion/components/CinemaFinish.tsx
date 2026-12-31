@@ -34,8 +34,9 @@
  * `Easing.bezier` curves; no CSS transitions or animations.
  */
 import React from "react"
-import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
+import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig, Sequence } from "remotion"
 import { CameraMotionBlur } from "@remotion/motion-blur"
+import { adTrimFrames } from "../../lib/video/duration-model"
 import {
   CINEMA_EASING, CINEMA_MOTION_BLUR, cinemaCutPoints, cinemaFinishFor, cinemaMotionBlurAt,
   cinemaMotionBlurWindows, dipOpacityAt, edgeFadeFrames, gradeFilter,
@@ -130,11 +131,18 @@ export function withCinemaFinish(
   const key = compositionId
   const hit = FINISHED.get(key)
   if (hit) return hit
-  const Finished: React.FC<Record<string, unknown>> = (props) => (
-    <CinemaFinish compositionId={compositionId} inputProps={props}>
-      <Component {...props} />
-    </CinemaFinish>
-  )
+  // THE AD VARIANT (wave 160): an `adCut` render is shorter by the end card's extra seconds. The composition is handed
+  // the organic length (a Sequence reports its own), so its timeline is unchanged and the card simply ends at 2 s.
+  const Finished: React.FC<Record<string, unknown>> = (props) => {
+    const { durationInFrames, fps } = useVideoConfig()
+    const trim = adTrimFrames(compositionId, props, fps)
+    const inner = <Component {...props} />
+    return (
+      <CinemaFinish compositionId={compositionId} inputProps={props}>
+        {trim ? <Sequence durationInFrames={durationInFrames + trim} layout="none">{inner}</Sequence> : inner}
+      </CinemaFinish>
+    )
+  }
   Finished.displayName = `CinemaFinish(${compositionId})`
   FINISHED.set(key, Finished)
   return Finished

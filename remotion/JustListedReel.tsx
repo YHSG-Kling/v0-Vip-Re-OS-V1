@@ -33,7 +33,6 @@ import { Audio } from "@remotion/media"
 import { AbsoluteFill, interpolate, Sequence, useCurrentFrame, useVideoConfig } from "remotion"
 import { SafeImg } from "./components/SafeImg"
 import { CaptionLayer } from "./components/CaptionLayer"
-import { EqualHousingMark } from "./components/EqualHousingMark"
 import { AdPlacementChrome } from "./components/AdPlacementChrome"
 import { computeAssemblyTimeline, slideFadeRange } from "../lib/video/assembly-timeline"
 import { brollMountWindows, fitBodyVisualPlan, photoSpansAround, type BodyVisualPlan } from "../lib/video/body-visual-model"
@@ -213,18 +212,15 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
         hiddenFromFrame={props.mlsClean ? 0 : COVER + IMAGES}
       />
       )}
-      {/* A placed (ad-framed) cut carries the line in the chrome and on the end card instead of the corner badge. */}
-      {props.brand.showEhoMark && !(props as { placement?: string }).placement && frame < COVER + IMAGES && (
-        <EqualHousingMark variant="badge" />
-      )}
 
       {/* NO CAPTION OVER BRANDING (wave 57) — clip before the CTA/QR tile; spoken lines only over the photo tour. */}
       <CaptionLayer
         // Every spoken line after the cover is captioned at its own word timings, up to the end card.
-        cues={props.captionsCues ? clipCaptionCuesBeforeFrame(clipCaptionCuesFromFrame(props.captionsCues, COVER), COVER + IMAGES) : props.captionsCues}
+        cues={props.captionsCues ? clipCaptionCuesBeforeFrame(clipCaptionCuesFromFrame(props.captionsCues, COVER), COVER + BODY) : props.captionsCues}
         script={props.captionScript}
         accentColor={props.brand.accentColor}
-        hiddenFromFrame={COVER + IMAGES}
+        hiddenFromFrame={COVER + BODY}
+        bottomPercent={frame >= COVER + IMAGES ? 10 : undefined}
         cut
         scale={0.72}
         fontFamily={fonts.body}

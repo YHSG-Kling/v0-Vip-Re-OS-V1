@@ -39,7 +39,6 @@ import { AbsoluteFill, Easing, interpolate, Sequence, useCurrentFrame, useVideoC
 import { SafeImg } from "./components/SafeImg"
 import { QrOutroBadge } from "./components/QrOutroBadge"
 import { CaptionLayer } from "./components/CaptionLayer"
-import { EqualHousingMark } from "./components/EqualHousingMark"
 import { EndCard } from "./components/EndCard"
 import { KenBurnsPhoto } from "./components/KenBurnsPhoto"
 import { kenBurnsPlan, type KenBurnsClip } from "../lib/video/ken-burns-plan"
@@ -47,7 +46,7 @@ import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
 import { compositionBookends } from "../lib/video/duration-model"
 import { mlsNeutralTitle } from "../lib/video/render-cut"
 import type { CaptionCue } from "../lib/video/caption-plan"
-import { cinemaBadgeSlot, cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
+import { cinemaBadgeSlot, cinemaFrame } from "../lib/video/cinema-finish"
 
 export interface PhotoWalkthroughReelProps {
   /** Hook label — "Just Listed" / "Take the Tour" / "Step Inside". */
@@ -151,7 +150,6 @@ export const PhotoWalkthroughReel: React.FC<PhotoWalkthroughReelProps> = (props)
         />
       </Sequence>
 
-      {props.brand.showEhoMark && <EqualHousingMark variant="badge" fontFamily={FONT} />}
 
       {/* NO CAPTION OVER BRANDING (wave 57) — clip before the outro/QR tile. */}
       <CaptionLayer
@@ -248,14 +246,11 @@ const PhotoTour: React.FC<{ clips: KenBurnsClip[]; brand: PhotoWalkthroughReelPr
 // mark only (no CTA, no name, no phone, no logo — lib/video/render-cut.ts).
 const OutroCTA: React.FC<PhotoWalkthroughReelProps> = ({ brand, ctaLabel, address, cityState, mlsClean }) => (
   <EndCard
-    brand={mlsClean ? { ...brand, logoUrl: undefined } : { ...brand, showEhoMark: false }}
+    brand={mlsClean ? { ...brand, logoUrl: undefined } : brand}
     headline={mlsClean ? mlsNeutralTitle(address, cityState) : (ctaLabel || "DM me to tour.")}
     subline={mlsClean ? null : (brand.agentName ?? null)}
-    detail={mlsClean ? (brand.showEhoMark !== false ? "Equal Housing Opportunity" : null) : (brand.agentPhone ?? null)}
-    // Wave 91 (lane 91E): the brokerage attribution on the listing ad's end card (it staged
-    // brand.brokerageName and nothing read it). The persistent EqualHousingMark badge carries
-    // the mark, so the footer carries the name (+ license) only; the MLS cut stays unbranded.
-    footer={mlsClean ? null : (slideDisclosureText({ brokerageName: brand.brokerageName, showEhoMark: false, licenseLine: brand.licenseLine }) || null)}
+    detail={mlsClean ? null : (brand.agentPhone ?? null)}
+    // The card's band carries the Equal Housing mark and the license; nothing sits mid-frame.
     align="start"
     logoHeight={56}
     fontFamily={FONT}
