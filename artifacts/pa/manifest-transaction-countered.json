@@ -1,0 +1,306 @@
+{
+  "tree": "after",
+  "app": "http://127.0.0.1:3111",
+  "label": "running app · fixture backend (not the live database)",
+  "scale": 1,
+  "generated": "2026-12-30T10:30:42.134Z",
+  "personas": {
+    "owner": "Broker owner",
+    "officeBroker": "Office broker (Harbor office)",
+    "teamLead": "Team lead (Coastline Collective)",
+    "agent": "Agent (Jordan Reyes)",
+    "agentCedar": "Agent (Cedar Hills office)",
+    "tc": "Transaction coordinator",
+    "compliance": "Compliance officer",
+    "platform": "Platform support staff",
+    "seller": "Seller (portal)",
+    "buyer": "Buyer (portal)",
+    "emptyOwner": "Broker owner, EMPTY tenant",
+    "platformAdmin": "Platform administrator (superadmin)",
+    "vendor": "Vendor — photographer (portal)",
+    "lender": "Lender (vendor seat, category lender)",
+    "titleAgent": "Title agent (vendor seat, category title)",
+    "emptyAgent": "Agent, EMPTY tenant"
+  },
+  "shots": [
+    {
+      "page": "transaction-countered",
+      "title": "Deal from the countered offer",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 360,
+      "file": "transaction-countered@360.png",
+      "status": 200,
+      "finalUrl": "/dashboard/transactions/0000f201-0000-4000-8000-000000000001#main-content",
+      "redirected": true,
+      "ms": 32425,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 1,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 54,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": false,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "Financing Pit Stop",
+        "Addenda for signature",
+        "120 Marsh Hawk Lane",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Add deadlines to calendarFinancing Pit StopIn financing windowFinancing milestone approaching · financing in 6dNo lender quotes on file yet — the rate-refresh race surfaces them as lenders respond. Hazard InsuranceThe buyer's homeowner's policy — the lender needs evidence of coverage about 10 days before funding.Not yet providedNo homeowner's insurance has been recorded for this purchase. A lender will not fund without evidence of coverage.Record bound policyInsurance vendors on your marketplaceNo insurance vendors are published to the client marketplace for this buyer yet. Add one under Vendo",
+      "labelPx": 84,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "button.inline-flex.items-center",
+          "aText": "Accepting…",
+          "b": "a.flex.min-h-touch",
+          "bText": "Decisions",
+          "w": 30,
+          "h": 7
+        },
+        {
+          "a": "a.flex.min-h-touch",
+          "aText": "Decisions",
+          "b": "span.flex-1",
+          "bText": "Our Terms of Service have been updated (2026-07-01). Please review and re-accept",
+          "w": 16,
+          "h": 18
+        },
+        {
+          "a": "h4.mb-2.text-xs",
+          "aText": "Insurance vendors on your marketplace",
+          "b": "a.mt-3.inline-flex",
+          "bText": "Help & Support",
+          "w": 45,
+          "h": 13
+        },
+        {
+          "a": "a.mt-3.inline-flex",
+          "aText": "Help & Support",
+          "b": "p.text-sm.text-muted-foreground",
+          "bText": "No insurance vendors are published to the client marketplace for this buyer yet.",
+          "w": 55,
+          "h": 16
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 301,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 4,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 10419,
+        "capturedPx": 10419,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "transaction-countered",
+      "title": "Deal from the countered offer",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 768,
+      "file": "transaction-countered@768.png",
+      "status": 200,
+      "finalUrl": "/dashboard/transactions/0000f201-0000-4000-8000-000000000001#main-content",
+      "redirected": true,
+      "ms": 8136,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 54,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": false,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "Financing Pit Stop",
+        "Addenda for signature",
+        "120 Marsh Hawk Lane",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Add deadlines to calendarFinancing Pit StopIn financing windowFinancing milestone approaching · financing in 6dNo lender quotes on file yet — the rate-refresh race surfaces them as lenders respond. Hazard InsuranceThe buyer's homeowner's policy — the lender needs evidence of coverage about 10 days before funding.Not yet providedNo homeowner's insurance has been recorded for this purchase. A lender will not fund without evidence of coverage.Record bound policyInsurance vendors on your marketplaceNo insurance vendors are published to the client marketplace for this buyer yet. Add one under Vendo",
+      "labelPx": 48,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "span.flex-1",
+          "aText": "Our Terms of Service have been updated (2026-07-01). Please review and re-accept",
+          "b": "p.font-semibold",
+          "bText": "Deal desk, compliance & finance",
+          "w": 19,
+          "h": 14
+        },
+        {
+          "a": "span.text-xs.text-muted-foreground",
+          "aText": "Financing milestone approaching · financing in 6d",
+          "b": "a.mt-3.inline-flex",
+          "bText": "Help & Support",
+          "w": 103,
+          "h": 10
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 304,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 2,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 8151,
+        "capturedPx": 8151,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "transaction-countered",
+      "title": "Deal from the countered offer",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 1280,
+      "file": "transaction-countered@1280.png",
+      "status": 200,
+      "finalUrl": "/dashboard/transactions/0000f201-0000-4000-8000-000000000001#main-content",
+      "redirected": true,
+      "ms": 8246,
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+      ],
+      "pageErrors": [],
+      "failedRequests": [
+        "500 POST /dashboard/transactions/0000f201-0000-4000-8000-000000000001"
+      ],
+      "clipped": [],
+      "ellipsis": 6,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 54,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": false,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "Home",
+        "Acquisition & signals",
+        "Marketing content & channels",
+        "Seller & buyer experiences",
+        "Deal desk, compliance & finance",
+        "People, recruiting & learning",
+        "Your account",
+        "Financing Pit Stop",
+        "Addenda for signature",
+        "120 Marsh Hawk Lane",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Add deadlines to calendarFinancing Pit StopIn financing windowFinancing milestone approaching · financing in 6dNo lender quotes on file yet — the rate-refresh race surfaces them as lenders respond. Hazard InsuranceThe buyer's homeowner's policy — the lender needs evidence of coverage about 10 days before funding.Not yet providedNo homeowner's insurance has been recorded for this purchase. A lender will not fund without evidence of coverage.Record bound policyInsurance vendors on your marketplaceNo insurance vendors are published to the client marketplace for this buyer yet. Add one under Vendo",
+      "labelPx": 30,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "p.font-semibold",
+          "aText": "Deal desk, compliance & finance",
+          "b": "span.flex-1",
+          "bText": "Our Terms of Service have been updated (2026-07-01). Please review and re-accept",
+          "w": 144,
+          "h": 14
+        },
+        {
+          "a": "p.mt-3.text-xs",
+          "aText": "Press ⌘K (Ctrl K) to jump to any page.",
+          "b": "span.text-xs.text-muted-foreground",
+          "bText": "Financing milestone approaching · financing in 6d",
+          "w": 24,
+          "h": 6
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [
+        {
+          "sel": "p.text-xs.truncate",
+          "text": "UNDER CONTRACT"
+        },
+        {
+          "sel": "p.text-xs.truncate",
+          "text": "INSPECTION"
+        },
+        {
+          "sel": "p.text-xs.truncate",
+          "text": "APPRAISAL"
+        },
+        {
+          "sel": "p.text-xs.truncate",
+          "text": "FINANCING PENDING"
+        },
+        {
+          "sel": "p.text-xs.truncate",
+          "text": "CLOSING PREP"
+        }
+      ],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 422,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 2,
+        "occluded": 0,
+        "ellipsisTexts": 5,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 6392,
+        "capturedPx": 6392,
+        "truncatedAtPx": null
+      }
+    }
+  ]
+}

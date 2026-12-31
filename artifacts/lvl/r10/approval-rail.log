@@ -1,0 +1,60 @@
+
+> vip-smart-real-estate-os@0.0.0 test:approval-rail
+> tsx scripts/approval-rail-simulator.ts
+
+══════════════════════════════════════════════════
+ The approval rail (every queued thing is findable, and 'no' sticks)
+══════════════════════════════════════════════════
+
+── 1. rejecting a blog post takes it OUT of the queue ──
+  ✓ publish_status admits 'rejected' (m296)
+  ✓ the six pre-existing statuses are untouched — m296 is additive
+  ✓ the rejected state is NOT the pending state — that was the whole bug
+  ✓ 'archived' is still its own state (published-then-retired ≠ rejected)
+  ✓ both are values the column actually admits
+  ✓ the rejection writes the shared constant, not a bare literal
+  ✓ no bare 'rejected' publish_status literal is left in the aggregator
+
+── 2. the conversation-criteria proposals can exist ──
+  ✓ source admits 'voice_conversation' (m296)
+  ✓ source admits 'text_conversation' (m296)
+  ✓ the three pre-existing sources are untouched
+  ✓ the spoken writer's source 'voice_conversation' is admitted
+  ✓ the written writer's source 'text_conversation' is admitted
+  ✓ the reject cascade DELETES only rows carrying a proposal source
+  ✓ …and only inactive ones, so a live alert can never be deleted
+  ✓ neither proposal source is one the rest of the product writes for live alerts
+
+── 3. video snippets: the readers moved onto the writer's value ──
+  ✓ approval_status is the four-state ladder (approved, draft, pending_review, rejected)
+  ✓ 'pending' is NOT one of them — the readers asked for the impossible
+  ✓ the shared constant IS one of them
+  ✓ every snippet status the writer writes is admitted (pending_review, pending_review)
+  ✓ lib/kernel/approval-queue-aggregator.ts: the snippet filter uses the shared constant
+  ✓ lib/kernel/approval-queue-aggregator.ts: no bare 'pending' snippet filter remains
+  ✓ lib/managers/cross-referral.ts: the snippet filter uses the shared constant
+  ✓ lib/managers/cross-referral.ts: no bare 'pending' snippet filter remains
+
+── the SLA mirror imports the queue's values instead of retyping them ──
+  ✓ it imports from the shared pending module
+  ✓ the probe list uses NEWSLETTER_PENDING_APPROVAL_STATUSES
+  ✓ the probe list uses AD_CREATIVE_PENDING_APPROVAL_STATUSES
+  ✓ the probe list uses BLOG_PENDING_PUBLISH_STATUSES
+  ✓ the probe list uses PODCAST_PENDING_APPROVAL_STATUS
+  ✓ the probe list uses VIDEO_SNIPPET_PENDING_APPROVAL_STATUS
+  ✓ the ad-creative probe covers BOTH pending values, matching the queue
+  ✓ every newsletter pending value is admitted (pending_review)
+  ✓ 'pending' is gone from the newsletter constant — the column cannot hold it
+  ✓ every ad-creative pending value is admitted
+  ✓ the podcast review gate is admitted too (or the column has no CHECK)
+
+── 4. disconnecting IDX actually pauses the alerts ──
+  ✓ paused_by is the three actor classes (agent, buyer, system)
+  ✓ 'admin_disconnect' is NOT an actor class — it is an event
+  ✓ every paused_by literal written is admitted (system)
+  ✓ the event moved to paused_reason, where it is free text
+  ✓ the cascade is scoped to LIVE alerts, so proposal evidence survives it
+
+──────────────────────────────────────────────────
+ RESULT: 39 passed, 0 failed
+ ✅ APPROVAL_RAIL_PASS — everything queued is findable, and rejecting something rejects it
