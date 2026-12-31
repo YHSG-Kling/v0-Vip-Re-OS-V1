@@ -481,7 +481,7 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // (ledger 20261227171523, line 1 stamped) and this baseline was not lowered then; m1596 was applied today after its BEFORE read back
 // exactly as Step 0 pins (ledger 20261229120349, line 1 stamped OWNER APPROVED AND APPLIED; AFTER md5 7f294543…, the rolled-back
 // probe block read 9 of 9 as expected). 9 − 2 = 7, every file named: m795, m1353, m1500, m1510, m1590, m1598, m1599.
-const NOT_APPLIED_BASELINE = 7 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+const NOT_APPLIED_BASELINE = 10 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate
@@ -498,6 +498,10 @@ const NOT_APPLIED_BASELINE = 7 // wave 151 lane 151L: m967's stamp reconciled wi
 // APPLIED — drops global_settings.airtable_api_key (Airtable retired; 0 values live, no reader, no writer).
 // Deliberate bump, named per this guard's instruction; drops back once the integrator applies it and flips
 // the header. Sibling wave-141 lanes bump this line for their own files — the integrator sums them.
+// 7 → 10 (wave 160, lane LEGAL r3b / r3c / r3e): three owner SQL packets, each written, not yet run — m1611 (a subscription
+// agreement is signed again under a new legal name), m1612 (the platform company's state, county and federal court, a data
+// row) and m1613 (a refund is booked once: billing_refunds and billing_invoices.refunded_cents). Deliberate bump, named per
+// this guard's instruction; only these three are counted here, and it drops back as the integrator applies each and stamps it.
 console.log("\n[3 · the work-in-flight list only shrinks]")
 if (notApplied.length) for (const f of notApplied) console.log(`     · ${f}`)
 check(`files claiming NOT APPLIED at or below ${NOT_APPLIED_BASELINE} (found ${notApplied.length})`,

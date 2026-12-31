@@ -1,7 +1,7 @@
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- (wave 160, lane LEGAL r3b). The integrator applies it; no lane does.
 -- ─────────────────────────────────────────────────────────────────────────────
 -- m1611 — A SUBSCRIPTION AGREEMENT IS SIGNED AGAIN UNDER A NEW LEGAL NAME
---
--- WRITTEN, NOT APPLIED. Only the integrator applies it.
 --
 -- OWNER RULING (2026-12-31): "for the billing/subsciption etc. agreements, should fill in the blanks by using the ifnormation
 -- based on the account or intake form." The agreement is now signed FILLED from the brokerage's record, and the signed copy keeps

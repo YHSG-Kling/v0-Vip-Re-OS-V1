@@ -16,7 +16,7 @@
  *   reactivateBrokerageAction({brokerageId})
  *   cancelBrokerageAction({brokerageId, reason})
  *   listSuperadminAuditLogAction(limit)   — read the ledger (audit viewer page)
- *   issueRefundAction({brokerageId, reason, amountCents?})
+ *   listRefundableInvoicesAction(brokerageId) · issueRefundAction({brokerageId, reason, invoiceId?, amountCents?, requestId?})
  *
  * WAVE 159 ROUND QZ (lane QP, gate QZ06) — platform support diagnoses WITHOUT act-as:
  *   listBrokeragesAction(filter)          — PAGINATED directory (search, status, tier, setup, health, incidents, seats,
@@ -1441,16 +1441,50 @@ export async function listSuperadminAuditLogAction(limit = 100): Promise<
   return { ok: true, rows: (data ?? []) as any[] }
 }
 
-// ── REFUND (platform tooling gap — the ONE billing op that was missing) ──────
-// Refunds the tenant's most recent PAID invoice (full, or partial cents)
-// through Stripe, reason-logged to the superadmin audit ledger like every
-// other lifecycle action. Local intent is the audit row; Stripe is the money.
+// ── REFUND (platform tooling, beside the trial extension and the coupons) ────
+// Legal r3e (owner, 2026-12-31: "yes add a refund button inside the OS as we have coupon creation trials, etc."). Staff choose
+// ONE of the tenant's paid invoices and a full or partial amount. The refund is a Stripe credit note with refund_amount on that
+// invoice (lib/billing/stripe-subscription-ops.ts stripeRefundInvoiceByCreditNote), so the invoice and the tenant's billing
+// portal show the credit. An amount above what is still refundable is refused before Stripe is asked. One request id per
+// opened form is the idempotency key, so a double click makes one refund. The reason is required, the step-up is required, and
+// the audit row is written as for every other lifecycle action. The refund is booked once (recordStripeRefund), on the same row
+// the webhook's later arrival meets.
+
+/** The tenant's Stripe customer, from its newest subscription row (the customer → brokerage mapping the webhook uses). */
+async function tenantStripeCustomer(svc: ReturnType<typeof createServiceClient>, brokerageId: string): Promise<{ customerId: string | null; error?: string }> {
+  const { data, error } = await svc.from("subscriptions").select("stripe_customer_id").eq("brokerage_id", brokerageId)
+    .not("stripe_customer_id", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle()
+  if (error) return { customerId: null, error: `Subscription record unreadable: ${error.message}` }
+  return { customerId: ((data as { stripe_customer_id?: string | null } | null)?.stripe_customer_id) ?? null }
+}
+
+export async function listRefundableInvoicesAction(brokerageId: string): Promise<{
+  ok: boolean
+  invoices?: Array<{ id: string; number: string | null; created: number; currency: string; paidCents: number; creditedCents: number; refundableCents: number }>
+  error?: string
+}> {
+  const auth = await requireSuperadmin()
+  if (!auth.ok) return { ok: false, error: auth.error }
+  const svc = createServiceClient()
+  const c = await tenantStripeCustomer(svc, brokerageId)
+  if (c.error) return { ok: false, error: c.error }
+  if (!c.customerId) return { ok: false, error: "No Stripe customer is linked to this tenant" }
+  const { listRefundableInvoices } = await import("@/lib/billing/stripe-subscription-ops")
+  const r = await listRefundableInvoices(c.customerId)
+  if (!r.applied) return { ok: false, error: r.error ?? (r.skipped ? "Stripe not configured" : "Invoices could not be read") }
+  return { ok: true, invoices: r.invoices ?? [] }
+}
+
 export async function issueRefundAction(params: {
   brokerageId: string
   reason: string
-  /** Omit for a full refund of the latest paid invoice. */
+  /** The paid invoice to refund. Omit for the latest paid invoice. */
+  invoiceId?: string | null
+  /** Omit for a full refund of what is still refundable on that invoice. */
   amountCents?: number | null
-}): Promise<{ ok: boolean; refundedCents?: number | null; error?: string }> {
+  /** One per opened refund form: the idempotency key, so a double click makes one refund. */
+  requestId?: string | null
+}): Promise<{ ok: boolean; refundedCents?: number | null; creditNoteId?: string | null; remainingCents?: number | null; warning?: string; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return { ok: false, error: auth.error }
   // QZ06 STEP-UP: a sensitive platform write needs a fresh sign-in or a second factor (lib/auth/platform-guard.ts:requirePlatformStepUp).
@@ -1459,18 +1493,21 @@ export async function issueRefundAction(params: {
   if (!params.reason?.trim()) return { ok: false, error: "A reason is required for every refund" }
 
   const svc = createServiceClient()
-  const { data: sub } = await svc
-    .from("subscriptions")
-    .select("id, stripe_subscription_id")
-    .eq("brokerage_id", params.brokerageId)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  if (!sub?.stripe_subscription_id) return { ok: false, error: "No Stripe-linked subscription for this tenant" }
+  const c = await tenantStripeCustomer(svc, params.brokerageId)
+  if (c.error) return { ok: false, error: c.error }
+  if (!c.customerId) return { ok: false, error: "No Stripe customer is linked to this tenant" }
 
-  const { stripeRefundLatestInvoice } = await import("@/lib/billing/stripe-subscription-ops")
-  const r = await stripeRefundLatestInvoice((sub as any).stripe_subscription_id, params.amountCents ?? null)
+  const { stripeRefundInvoiceByCreditNote, recordStripeRefund } = await import("@/lib/billing/stripe-subscription-ops")
+  const r = await stripeRefundInvoiceByCreditNote({
+    brokerageId: params.brokerageId, customerId: c.customerId, invoiceId: params.invoiceId ?? null,
+    amountCents: params.amountCents ?? null, requestId: params.requestId ?? null,
+  })
   if (!r.applied) return { ok: false, error: r.error ?? (r.skipped ? "Stripe not configured" : "Refund failed") }
+
+  // Booked once, on the row the webhook's arrival meets. A refused booking does not undo the refund (Stripe has made it); the
+  // webhook books it when it arrives, and staff are told here.
+  const booked = await recordStripeRefund(svc, { brokerageId: params.brokerageId, creditNote: r.creditNote, source: "staff_button" })
+  const creditNoteId: string | null = r.creditNote?.id ?? null
 
   await writeAuditLog({
     actorUserId: auth.userId,
@@ -1478,9 +1515,16 @@ export async function issueRefundAction(params: {
     action: "brokerage.refund_issued",
     targetType: "brokerage",
     targetId: params.brokerageId,
-    details: { reason: params.reason.trim(), amount_cents: params.amountCents ?? "full_latest_invoice", refunded_cents: (r as any).refundedCents ?? null },
+    details: {
+      reason: params.reason.trim(), invoice_id: r.invoiceId ?? null, credit_note_id: creditNoteId,
+      amount_cents: params.amountCents ?? "full_refundable_remainder", refunded_cents: r.refundedCents ?? null, remaining_cents: r.remainingCents ?? null,
+      booked: booked.booked, booking_refused: booked.refused,
+    },
   })
 
   revalidatePath(`/dashboard/superadmin/brokerages/${params.brokerageId}`)
-  return { ok: true, refundedCents: (r as any).refundedCents ?? null }
+  return {
+    ok: true, refundedCents: r.refundedCents ?? null, creditNoteId, remainingCents: r.remainingCents ?? null,
+    ...(booked.refused.length ? { warning: `Refunded in Stripe, but not yet booked here (${booked.refused[0]}). The billing webhook books it when it arrives.` } : {}),
+  }
 }

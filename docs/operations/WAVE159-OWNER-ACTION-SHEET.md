@@ -739,6 +739,24 @@ approved, a preview works, or that release is authorized. Those are the four row
   - AFTER: proved 2026-12-28 in one rolled-back two-tenant live block before apply (pass=35 fail=0), reviewed independently (no blockers), then read back live after apply: the four policies, ACL with `anon=rm`, row security on, 0 rows. Positive: a client reads exactly their own thread; staff read, mark read, delete and reply. Negative: a client reads 0 of another client's or another tenant's thread and rewrites or deletes nothing; a vendor and cross-tenant staff reach nothing; anon writes are refused.
   - ROLLBACK: the file's own ROLLBACK block (re-creates the three brokerage-only policies and re-grants `anon`); the proof ran it and read the BEFORE state back exactly.
   - Left for you: `is_self_contact()` still ignores its argument, so four INSERT policies and one documents read admit no client seat; repairing it would let a client read every document of their contact (register EN-26).
+- m1611 status: NOT APPLIED — `m1611-a-subscription-agreement-is-signed-again-under-a-new-legal-name.sql` (wave 160 lane LEGAL r3b, owner ruling 2026-12-31 "fill in the blanks by using the information based on the account or intake form"); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: replaces m481's one-signature-per-brokerage-and-template rule with one per brokerage, template and signed legal name, so an agreement can be signed again after the brokerage's record names another legal entity. No row is rewritten.
+  - Needs first: nothing.
+  - BEFORE: not read live; `tenant_contract_signatures_once` must exist and `tenant_contract_signatures_once_per_legal_name` must not. Packet — m1611.
+  - AFTER: Positive: a second signature under a new legal name is kept beside the first. Negative: a second signature under the same legal name is still refused (23505). Not run on any database so far.
+  - ROLLBACK: drop the new index and re-add `tenant_contract_signatures_once` (statements in Packet — m1611); it fails while a brokerage holds two signatures of one template, and those rows are not deleted.
+- m1612 status: NOT APPLIED — `m1612-the-platform-company-is-organized-in-florida.sql` (wave 160 lane LEGAL r3c / r3e, owner 2026-12-31 "main office is in santa rosa"; register OI-LG-1); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a DATA update of the first `platform_settings` row, no schema change: `product_brand` gains `stateOfOrganization` Florida, `mainOfficeCounty` Santa Rosa and `federalDistrictCourt` (the Northern District of Florida). The Platform Terms read them for the governing law, the venue, the arbitration seat and the federal court.
+  - Needs first: nothing. The owner said "I'll set the live settings row after merge"; this is that row.
+  - BEFORE: not read live; read and keep the row's `product_brand` (the query in Packet — m1612). Packet — m1612.
+  - AFTER: Positive: the three keys are present beside the earlier keys and the Platform Terms bind naming Santa Rosa County, Florida. Negative: no other row or key changed, and with the county or the court removed the terms refuse to bind. Not run on any database so far.
+  - ROLLBACK: write back the kept `product_brand` (Packet — m1612).
+- m1613 status: NOT APPLIED — `m1613-a-refund-is-booked-once.sql` (wave 160 lane LEGAL r3e, owner 2026-12-31 "yes add a refund button inside the OS"; register OI-LG-1); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: creates `billing_refunds` (one row per Stripe refund or credit-note credit, keyed on the Stripe id, RLS on with no policy) and `billing_invoices.refunded_cents`, so a refund made with the console button and the webhook's later event meet on one row and the invoice shows its net.
+  - Needs first: nothing. Apply it BEFORE the billing webhook endpoint is subscribed to the six refund events (OI-LG-1).
+  - BEFORE: not read live; the table and the column must not exist. Packet — m1613.
+  - AFTER: Positive: a console refund books one row and the webhook's event for it adds none; `refunded_cents` equals the succeeded rows. Negative: a duplicate `stripe_key` is refused (23505), a value outside a CHECK list is refused (23514), and a tenant session reads no refund row. Not run on any database so far.
+  - ROLLBACK: drop the column, then the table (Packet — m1613); the bookings are lost from the OS and Stripe keeps its own record.
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 
@@ -928,7 +946,7 @@ decision or action; the step says how, with its read-back. Engineering rows (EN-
 | 7 — hardening with no packet yet | OI-07, OI-08, OI-SEC-15, OI-SEC-18, OI-SEC-21, OI-SEC-23, OI-SEC-24, OI-A2-4, OI-F6-1, OI-Y12-1, OI-Y11-2 |
 | 8 | OI-13, OI-29 |
 | 9 — counsel | OI-19, OI-28, OI-30, OI-L-2, OI-E1-2, OI-X3-2 |
-| 10 — providers, contracts, caps | OI-11, OI-18, OI-20, OI-D-1, OI-F3-1, OI-F4-1, OI-F5-1, OI-T-1, OI-X3-1, OI-N-1, OI-RB-1 |
+| 10 — providers, contracts, caps | OI-11, OI-18, OI-20, OI-D-1, OI-F3-1, OI-F4-1, OI-F5-1, OI-T-1, OI-X3-1, OI-N-1, OI-RB-1, OI-LG-1 |
 | 11 — decisions the code holds today | OI-12, OI-14, OI-15, OI-16, OI-17, OI-21, OI-22, OI-A0-1, OI-A1-2, OI-A2-1, OI-A2-3, OI-A3-1, OI-A3-2, OI-B-1, OI-C-1, OI-E1-1, OI-E1-3, OI-F1-1, OI-F1-2, OI-F2-1, OI-F2-2, OI-F2-3, OI-F3-2, OI-F4-2, OI-F4-3, OI-F5-2, OI-F5-4, OI-G-1, OI-I-1, OI-I-3, OI-K3-1, OI-R3-1, OI-Q-1, OI-Q-2, OI-Q-3, OI-Q-4, OI-VOICE-1, OI-X2-3, OI-X2-4, OI-Y3-1, OI-Y3-2, OI-Y4-1, OI-Y5-1, OI-Y7-1, OI-Y8-1, OI-Y11-1, OI-RC-1, OI-RD-1, OI-P6-1, OI-P6-2, OI-P6-3, OI-P7-1, OI-P7-2, OI-P7-3, OI-P7-4, OI-P7-5, OI-P7-6, OI-P7-7, OI-P7-8, OI-P7-9, OI-P7-10, OI-P9-1, OI-P9-2, OI-P9-3, OI-P9-4, OI-P9-5, OI-P9-6, OI-P9-7, OI-P9-8, OI-P9-9, OI-P9-10, OI-P10-1, OI-P10-2, OI-P10-3, OI-P10-4, OI-P10-5, OI-P10-6, OI-P10-7 |
 | 12 — environment, sender, build, render | OI-31, OI-A2-5, OI-E2-1, OI-I-2, OI-Y7-2, OI-RA-1 |
 | 13 | OI-32 |
