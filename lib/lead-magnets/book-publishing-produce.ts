@@ -88,7 +88,7 @@ export interface KdpBuildDeps {
   /** Is the actor platform staff (users.platform_role set)? A platform book is packaged and approved by staff only. */
   staffReader?: (svc: Svc, userId: string) => Promise<{ platformStaff: boolean; readable: boolean }>
   /** The brand's logo file (default: an https GET, ≤ 5 MB). null = no usable logo. */
-  fetchLogo?: (url: string) => Promise<Buffer | null>
+  fetchLogo?: (url: string, brokerageId: string | null) => Promise<Buffer | null>
   /** Entitlement before the paid image call (default mayUseAndAfford ai.generate). */
   entitlement?: (ask: { brokerageId: string; estTokens: number }) => Promise<{ allowed: boolean; reason: string }>
   /** The text-free art, bytes (default: the existing image rail generateImage, spend booked on ai_tool_usage). null = no art. */
@@ -114,8 +114,8 @@ const defaultBrandResolver: NonNullable<KdpBuildDeps["brandResolver"]> = async (
 const defaultPlatformBrandResolver: NonNullable<KdpBuildDeps["platformBrandResolver"]> = async (svc) => {
   const { loadProductBrand } = await import("@/lib/platform/product-brand")
   const b = await loadProductBrand(svc)
-  // logoUrl (wave 144 — lane 144H Outside-lane 7): the platform's own logo, a product-brand field now; fetched only from
-  // the platform's own storage host like every brand logo (defaultFetchLogo).
+  // logoUrl (wave 144 — lane 144H Outside-lane 7): the platform's own logo, a product-brand field now; read from the
+  // platform/ folder of our bucket like every brand logo (defaultFetchLogo).
   return { brokerageName: b.name, agentName: null, primaryColor: b.primaryColor, accentColor: b.accentColor, logoUrl: b.logoUrl, tagline: b.tagline }
 }
 const defaultTenantReader: NonNullable<KdpBuildDeps["tenantReader"]> = async (svc, brokerageId) => {
@@ -128,22 +128,12 @@ const defaultStaffReader: NonNullable<KdpBuildDeps["staffReader"]> = async (svc,
   if (error) return { platformStaff: false, readable: false }
   return { platformStaff: !!(data as { platform_role?: string | null } | null)?.platform_role, readable: true }
 }
-/** PURE. A logo is fetched server-side only from the platform's OWN storage host (a tenant-typed URL is never fetched —
- *  no server request is steered at an address a tenant chose). */
-function logoFetchAllowed(url: string, storageOrigin: string | null | undefined): boolean {
-  try {
-    const u = new URL(url), s = storageOrigin ? new URL(storageOrigin) : null
-    return u.protocol === "https:" && !!s && u.host === s.host
-  } catch {
-    return false
-  }
-}
-const defaultFetchLogo: NonNullable<KdpBuildDeps["fetchLogo"]> = async (url) => {
-  if (!logoFetchAllowed(url, process.env.NEXT_PUBLIC_SUPABASE_URL)) return null
-  const res = await fetch(url)
-  if (!res.ok) return null
-  const buf = Buffer.from(await res.arrayBuffer())
-  return buf.length > 0 && buf.length <= MAX_LOGO_BYTES ? buf : null
+// TOMBSTONE (wave 160): logoFetchAllowed stood here (any path on our storage host). SURVIVOR: lib/branding/logo-readable.ts
+// logoStorage.read — our bucket, the tenant's own folders.
+const defaultFetchLogo: NonNullable<KdpBuildDeps["fetchLogo"]> = async (url, brokerageId) => {
+  const { logoStorage } = await import("@/lib/branding/logo-readable")
+  const buf = await logoStorage.read(url, brokerageId)
+  return buf && buf.length > 0 && buf.length <= MAX_LOGO_BYTES ? buf : null
 }
 
 /**
@@ -154,7 +144,7 @@ const defaultFetchLogo: NonNullable<KdpBuildDeps["fetchLogo"]> = async (url) => 
  */
 export async function approvedBookBrandAssets(
   brand: { tagline?: string | null; logoUrl?: string | null } | null | undefined,
-  ctx: { brokerageName: string; olderPersons: Awaited<ReturnType<typeof loadOlderPersonsVerifications>>; fetchLogo?: KdpBuildDeps["fetchLogo"] },
+  ctx: { brokerageName: string; olderPersons: Awaited<ReturnType<typeof loadOlderPersonsVerifications>>; fetchLogo?: KdpBuildDeps["fetchLogo"]; brokerageId: string | null },
 ): Promise<{ tagline: string | null; logo: Buffer | null; logoUnreadable: boolean; warnings: string[] }> {
   const warnings: string[] = []
   let tagline: string | null = (brand?.tagline ?? "").trim() || null
@@ -171,7 +161,7 @@ export async function approvedBookBrandAssets(
   let logo: Buffer | null = null
   let logoUnreadable = false
   if (brand?.logoUrl) {
-    logo = await (ctx.fetchLogo ?? defaultFetchLogo)(brand.logoUrl).catch(() => null)
+    logo = await (ctx.fetchLogo ?? defaultFetchLogo)(brand.logoUrl, ctx.brokerageId).catch(() => null)
     if (!logo) { logoUnreadable = true; warnings.push("The brand logo could not be used (not a readable file in the platform's own storage) — the cover carries no logo; upload the logo file in brand settings.") }
   }
   return { tagline, logo, logoUnreadable, warnings }
@@ -272,7 +262,7 @@ export async function buildKdpPackage(args: { brokerageId: string; bookId?: stri
   // THE BRAND ON THE BOOK — the APPROVED tagline only: a tagline the claim guard or the public-copy fair-housing gate flags
   // is left off (the book is not held for it); the logo is the brand's own file, never AI-made.
   // Through the ONE vetting the lead-magnet PDF shares (approvedBookBrandAssets above).
-  const assets = await approvedBookBrandAssets(brand, { brokerageName, olderPersons, fetchLogo: deps.fetchLogo })
+  const assets = await approvedBookBrandAssets(brand, { brokerageName, olderPersons, fetchLogo: deps.fetchLogo, brokerageId: context === "platform_kdp" ? null : args.brokerageId })
   const warnings: string[] = [...assets.warnings]
   const brandTagline: string | null = assets.tagline
   const logo: Buffer | null = assets.logo

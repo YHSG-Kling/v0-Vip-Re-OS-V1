@@ -334,7 +334,7 @@ async function resolveTopicSender(svc: Svc, brokerageId: string, topicId: string
 }
 
 const prodGenerate: NonNullable<TopicCreativeDeps["generate"]> = async (prompt, meta) => {
-  const { generateAIResponse } = await import("@/lib/ai")
+  const { generateAIResponse } = await import("@/lib/ai/models")
   return (await generateAIResponse({ prompt, maxTokens: EST_TOKENS_PER_DRAFT, metadata: { userId: meta.userId, brokerageId: meta.brokerageId, feature: "video_script_generation" } })).text ?? ""
 }
 const prodEntitle: NonNullable<TopicCreativeDeps["entitle"]> = async (svc, a) => {
