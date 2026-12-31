@@ -1,0 +1,1 @@
+cd /tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/ads; cat scripts/wave160-f5-guard.ts | sed -n 1,200p; grep -n "function levelWorld\|function world\|fakeDb\|const fetch\|globalThis.fetch\|__db\|mock" scripts/wave160-f5-guard.ts | head -40

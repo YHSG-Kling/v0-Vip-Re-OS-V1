@@ -1,0 +1,31 @@
+66:const ACTION_REASON_CODES = [
+67-  "SELLER_FOLLOWUP_INTENT_INCREASE",
+68-  "BUYER_PROPERTY_MATCH",
+69-  "TRANSACTION_DEADLINE",
+70-  "TRANSACTION_MILESTONE",
+71-  "AGENT_SLA_BREACH",
+72-  "PROPERTY_VALUE_CHANGE",
+73-  "LEAD_FIRST_RESPONSE",
+74-  "CAMPAIGN_STEP",
+75-  "LIFETIME_TOUCH",
+76-  "CONTACT_WELCOME",
+77-  "COMPLIANCE_NOTICE",
+78-  "HUMAN_REQUESTED",
+79-  "SCHEDULED_CONTENT_PUBLISH",
+80-  // m692 (wave 99A): a subscription state the lifecycle sweep moved (trial expired / converted).
+81-  "SUBSCRIPTION_LIFECYCLE",
+82-  // m693 (wave 100A): the four WHYs no earlier code fit, found by mapping every sender's own
+83-  // spelling onto this set (REASON_CODE_MAP below). Each one carried callers that recorded UNSPECIFIED.
+84-  "NURTURE_TOUCH",           // the AI ISA's / lead plan's cadenced follow-up to a lead or contact
+85-  "CONVERSATION_RESPONSE",   // answering the person's own message or request (inbound reply, AI chat tool, callback ask)
+86-  "SERVICE_NOTICE",          // operational notice to a client / vendor / partner (vendor booking, feedback request, w9)
+87-  "STAFF_ALERT",             // an alert to the brokerage's own staff (push, lead-magnet notify)
+88-  "WAIT_COOLDOWN",
+89-  "NO_ACTION_NEEDED",
+90-  // m709 (wave 104C): the controlled-learning loop promoted / rolled back one of its own proposals
+91-  // under the autonomy gate (lib/kernel/improvement-proposals.ts); a human's promotion is HUMAN_REQUESTED.
+lib/managers/eval-scoring.ts:21:export type AutonomyPosture = "autonomous" | "review_recommended" | "approval_required"
+lib/managers/eval-scoring.ts-22-
+lib/managers/eval-scoring.ts-23-export const AUTONOMY_POSTURES: readonly AutonomyPosture[] = ["autonomous", "review_recommended", "approval_required"]
+lib/managers/eval-scoring.ts-24-export function isAutonomyPosture(x: unknown): x is AutonomyPosture {
+375:/** The outcome a stopped loop's row carries — the ONE spelling the OS health detector `ledger_loop_stops` reads. */
