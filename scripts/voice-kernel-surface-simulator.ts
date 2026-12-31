@@ -263,10 +263,10 @@ console.log("\n[the direct lane is untouched — no regression]")
 {
   // The 16 working commands keep working. Consolidation means ADDING a lane, not
   // rewriting a validated one.
-  const executors = src("app/actions/voice-assistant/helpers/command-executors.ts")
+  const executors = src("app/actions/voice-assistant/core/dispatch-command.ts")
   check("COMMAND_EXECUTORS still covers every mapped command 1:1",
     Object.keys(COMMAND_MAP).every((k) => new RegExp(`\\b${k}:`).test(executors)))
-  const executorCode = code("app/actions/voice-assistant/helpers/command-executors.ts")
+  const executorCode = code("app/actions/voice-assistant/core/dispatch-command.ts")
   check("…still statically imported (the Vercel dynamic-import fix survives)",
     /^import \{/m.test(executorCode) && !/import\(mapping\.module_path\)/.test(executorCode))
   check("handleVoiceCommand still validates authority AND readiness",

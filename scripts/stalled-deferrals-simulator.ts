@@ -11,7 +11,7 @@
  *
  * Run: npx tsx scripts/stalled-deferrals-simulator.ts   (npm run test:deferral-nudge)
  */
-import { detectStalledDeferrals } from "../lib/kernel/stalled-deferrals"
+import { detectStalledDeferrals } from "../lib/kernel/stalled-deferrals-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

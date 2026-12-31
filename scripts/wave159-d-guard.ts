@@ -127,7 +127,7 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/video/cma-reel-orchestrator": "export const CMA_REEL_COMPOSITION_ID = 'CMAReel'; export async function enqueueCmaReelRender(i){ const M = globalThis.__W159D; M.reelCalls.push(i); const id = 'reel-' + M.reelCalls.length; (M.mem.tables.remotion_composition_renders ??= []).push({ id, brokerage_id: i.brokerageId, composition_id: 'CMAReel', entity_type: i.entityType ?? null, entity_id: i.entityId ?? null, render_status: 'queued', output_url: null, input_props: {} }); return { ok: true, renderId: id } }",
   "@/lib/ai/generate": "export async function generateAIText(){ throw new Error('no model in the wave159-d guard') }",
   "@/lib/video/reel-brand": "export async function resolveReelBrand(){ return { primaryColor: '#1f3a5f', accentColor: '#c8a24a', brokerageName: 'Harbour & Co.', logoUrl: null } }",
-  "@/lib/listing-presentation/marketing-system-resolver": "export async function resolveMarketingSystem(){ return { text: '', claims: [] } }",
+  "@/lib/listing-presentation/section-render": "export async function resolveMarketingSystem(){ return { text: '', claims: [] } }",
   "@/lib/video/reel-voiceover": "export async function prepareReelVoiceover(){ return null }",
   "@/lib/video/video-metering": "export async function gateVideoCreation(){ return { allowed: false, reason: 'stub' } }; export async function meterVideoCreation(){}",
   // The BUYER slide renderer — counted; its section sequence stays the real one.

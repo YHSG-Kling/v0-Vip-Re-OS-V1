@@ -91,7 +91,7 @@ import {
 import { detectFairHousingViolations } from "../lib/compliance-rules/fair-housing-patterns"
 import { BATCHDATA_MOTIVATION_TYPES, BATCHDATA_QUICKLISTS, fetchMotivatedSellers, normalizeBatchDataProperty, buildPropertySearchBody } from "../lib/external/batchdata-client"
 import { runApifyActor } from "../lib/external/apify-client"
-import { syncContactToHubSpot } from "../lib/crm/providers/hubspot"
+import { syncContactToHubSpot } from "../lib/crm/sync"
 import { publishToSocialPlatform } from "../lib/social/publisher"
 import { meterVendorSpend, estimatePlatformVendorCost, PLATFORM_VENDOR_RATES } from "../lib/vendor-governance/meter-vendor"
 import { evaluateVendorBudget, vendorBudgetForTier, MONTHLY_VENDOR_BUDGET_USD, aggregateBrokerageSpend } from "../lib/vendor-governance/budget-eval"
@@ -119,7 +119,7 @@ import { readFileSync } from "node:fs"
 import { blankComments } from "./strip-comments"
 import { join } from "node:path"
 import { matchTriggersForEvent, isCooldownActive, type LifecycleTrigger } from "../lib/marketing/trigger-match"
-import { findReusableRun, type ExistingRun } from "../lib/workflow-orchestrator/run-dedupe"
+import { findReusableRun, type ExistingRun } from "../lib/workflow-orchestrator/engine"
 
 let passed = 0
 let failed = 0
@@ -431,7 +431,7 @@ async function testVendorConnectors() {
   // (the same pattern already used for the Apify SDK migration two blocks
   // up), not a captured URL/body, per the wave-70 lesson: "re-anchor on the
   // EARLIEST marker of either spelling (REST or SDK method name)".
-  const hubspotExternalSrc = blankComments(readFileSync(join(process.cwd(), "lib/crm/providers/hubspot.ts"), "utf8"))
+  const hubspotExternalSrc = blankComments(readFileSync(join(process.cwd(), "lib/crm/sync.ts"), "utf8"))
   check("HubSpot sync routes through the official SDK adapter (lib/providers/hubspot/client.ts)", /from\s+["']@\/lib\/providers\/hubspot\/client["']/.test(hubspotExternalSrc) && /upsertContactByEmail\(/.test(hubspotExternalSrc) && /createContact\(/.test(hubspotExternalSrc))
   check("HubSpot upsert is keyed by email (idProperty=email call site preserved)", /upsertContactByEmail\(apiKey, contact\.email, properties\)/.test(hubspotExternalSrc))
   const hubspotAdapterSrc = blankComments(readFileSync(join(process.cwd(), "lib/providers/hubspot/client.ts"), "utf8"))

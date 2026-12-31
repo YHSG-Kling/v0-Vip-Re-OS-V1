@@ -64,7 +64,7 @@ try {
 // ─────────────────────────────────────────────────────────────────────────────
 
 // run-dedupe is pure (no server-only chain) so it's safe to import statically.
-import { findReusableRun, type ExistingRun } from "../lib/workflow-orchestrator/run-dedupe"
+import { findReusableRun, type ExistingRun } from "../lib/workflow-orchestrator/engine"
 import type { WorkflowChain } from "../lib/workflow-orchestrator/types"
 // The chain module (transitively server-only) is loaded lazily AFTER the shim above.
 type ChainModule = typeof import("../lib/workflow-orchestrator/chains/listing-appt-prep")

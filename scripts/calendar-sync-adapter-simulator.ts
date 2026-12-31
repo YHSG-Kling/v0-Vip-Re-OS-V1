@@ -18,7 +18,7 @@
  *
  * LAYERS
  *   1 · PURE — the Graph event body and its UTC normalization, imported and executed. This is
- *       why lib/providers/calendar/graph-event-shape.ts is a separate module: the adapters carry
+ *       why lib/providers/calendar/outlook-calendar-sync-adapter.ts is a separate module: the adapters carry
  *       `import "server-only"`, whose index.js THROWS on import under tsx, so nothing inside them
  *       can be exercised directly (same split as free-slots.ts / personal-calendar.ts).
  *   2 · REGISTRY COVERAGE — DERIVED, never hardcoded (CLAUDE.md §2: assert the rule, derive the
@@ -38,7 +38,7 @@ import { join } from "node:path"
 import { stripComments } from "./strip-comments"
 import { CHECK_VOCABULARIES } from "./check-vocabularies"
 import { MAINTENANCE_DOMAINS } from "../lib/kernel/manager-registry"
-import { toGraphEvent, graphDateTimeUtc } from "../lib/providers/calendar/graph-event-shape"
+import { toGraphEvent, graphDateTimeUtc } from "../lib/providers/calendar/outlook-calendar-sync-adapter"
 
 let passed = 0
 let failed = 0

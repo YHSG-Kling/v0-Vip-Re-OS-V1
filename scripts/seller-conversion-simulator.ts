@@ -9,7 +9,7 @@
  * the in_house cma). No I/O. The bus round-trip (signal → handoff → gated reel → portal delivery) is
  * proven by the live round-trip in the PR.
  */
-import { isUnconvertedSellerCandidate } from "../lib/agents/seller-conversion-eligibility"
+import { isUnconvertedSellerCandidate } from "../lib/agents/seller-conversion-nurture"
 import { buildSellerConversionSituation } from "../lib/ai-isa/contact-reel-situation"
 
 let pass = 0, fail = 0

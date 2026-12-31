@@ -12,7 +12,7 @@
  *
  * Run: npx tsx scripts/listing-stall-predictor-simulator.ts   (npm run test:listing-stall-predictor)
  */
-import { predictListingStall } from "../lib/intelligence/listing-stall-predictor"
+import { predictListingStall } from "../lib/intelligence/listing-stall-predictor-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

@@ -136,7 +136,7 @@ console.log("\n━━━ A · every audience reaches a real, routed, evidenced a
   ok(/logVendorUsage\(/.test(code("lib/did/live-session-metering.ts")) && /startLiveAgentSession\(/.test(code("app/api/did/agents/session/route.ts")), "live avatar minutes are metered (live_agent_sessions → vendor_usage_tracking)")
   const plat = code("lib/did/platform-live-agent.ts")
   ok(/operatorHint/.test(plat) && /is not configured/.test(plat) && !/platform[- ]?covered/i.test(plat), "the platform's own live agent FAILS CLOSED with an operator hint (no presenter → not available)")
-  const tenantFacing = ["app/components/shared/internal-ai-assistant.tsx", "app/components/features/portal/ai/PortalAIAssistant.tsx", "app/components/features/ai-avatar-chat/AgentsWidget.tsx", "app/dashboard/help/help-client.tsx", "app/dashboard/help/ticket-thread.tsx", "lib/support/ticket-triage.ts"]
+  const tenantFacing = ["app/components/shared/internal-ai-assistant.tsx", "app/components/features/portal/ai/PortalAIAssistant.tsx", "app/components/features/ai-avatar-chat/AgentsWidget.tsx", "app/dashboard/help/help-client.tsx", "app/dashboard/help/help-client.tsx", "lib/support/ticket-triage.ts"]
   const leaks = tenantFacing.filter((f) => /platform[- ]?covered/i.test(code(f).replace(/platform\[- \]\?covered|platform\[- \]\?covered/g, "")))
   ok(leaks.length === 0, `no tenant-facing assistant / support surface says "platform-covered" (${tenantFacing.length} files)`, leaks.join(", "))
   ok(/platform[- ]?covered/i.test("This is platform-covered"), "POSITIVE CONTROL: the finder sees the forbidden phrase")
@@ -318,7 +318,7 @@ console.log("\n━━━ C · the triage ━━━")
   const triageAt = door.indexOf("triageSupportTicket(")
   ok(insertAt > 0 && triageAt > insertAt && /import\("@\/lib\/support\/ticket-triage"\)/.test(door), "createSupportTicket calls triageSupportTicket AFTER its insert (in-request)")
   ok(!/triageSupportTicket\(/.test(stripComments("// triageSupportTicket(svc, x)\nconst y = 1")), "POSITIVE CONTROL: a comment naming the triage is not a call")
-  ok(/loadTicketTriage\(/.test(code("lib/support/support-thread.ts")) && /triage/.test(code("app/dashboard/superadmin/support/[id]/page.tsx")) && /thread\.triage/.test(code("app/dashboard/admin/support-tickets/support-queue-client.tsx")) && /triage\?\.answerDelivered/.test(code("app/dashboard/help/ticket-thread.tsx")), "the three thread renderers read the triage back (console, office queue, the submitter's thread)")
+  ok(/loadTicketTriage\(/.test(code("lib/support/support-thread.ts")) && /triage/.test(code("app/dashboard/superadmin/support/[id]/page.tsx")) && /thread\.triage/.test(code("app/dashboard/admin/support-tickets/support-queue-client.tsx")) && /triage\?\.answerDelivered/.test(code("app/dashboard/help/help-client.tsx")), "the three thread renderers read the triage back (console, office queue, the submitter's thread)")
 }
 
 console.log("\n━━━ D · an operation escalation lands IN the ticket flow ━━━")

@@ -109,7 +109,7 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/video/cma-reel-orchestrator": "export const CMA_REEL_COMPOSITION_ID = 'CMAReel'; export async function enqueueCmaReelRender(){ return { ok: true, renderId: 'reel-x' } }",
   "@/lib/ai/generate": "export async function generateAIText(){ throw new Error('no model in the wave159-yrc guard') }",
   "@/lib/video/reel-brand": "export async function resolveReelBrand(){ return { primaryColor: '#1f3a5f', accentColor: '#c8a24a', brokerageName: 'Harbour & Co.', logoUrl: null } }",
-  "@/lib/listing-presentation/marketing-system-resolver": "export async function resolveMarketingSystem(){ return { text: '', claims: [] } }",
+  "@/lib/listing-presentation/section-render": "export async function resolveMarketingSystem(){ return { text: '', claims: [] } }",
   "@/lib/video/reel-voiceover": "export async function prepareReelVoiceover(){ return null }",
   "@/lib/video/video-metering": "export async function gateVideoCreation(){ return globalThis.__YRC.meterAllowed ? { allowed: true, reason: 'ok' } : { allowed: false, reason: 'stub' } }; export async function meterVideoCreation(){}",
   "@/lib/buyer-consultation/consultation-render": "export const BUYER_SECTION_SEQUENCE = []; export async function renderBuyerConsultationSlides(){ return {} }",
