@@ -3967,45 +3967,52 @@ File: `supabase/migrations/m1605-an-acceptance-receipt-names-the-signed-in-perso
 phrase patterns to 37 `state_protected_classes` rows, so only an exclusionary phrase (never a bare class name) holds a piece.
 Tested with its rollback in a local Postgres 16 sandbox only. Until it is applied those rows raise advisories, not holds.
 
-## Packet — m1611: a subscription agreement is signed again under a new legal name (Dec 31, wave 160 lane LEGAL r3b — owner ruling 2026-12-31)
+## Packet — m1611: a subscription agreement is signed again under a new legal name (Dec 31, wave 160 lane LEGAL r3b / r4 — owner ruling 2026-12-31)
 
 File: `supabase/migrations/m1611-a-subscription-agreement-is-signed-again-under-a-new-legal-name.sql`. Independent of every other packet.
 
-**Status: NOT APPLIED.** Written 2026-12-31; nothing was run against any database.
+**Status: NOT APPLIED.** Written 2026-12-31 and rewritten the same day (legal r4); nothing was run against any database.
 
 **Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres.
 
-**BEFORE readback:** not read by this lane. Before applying, `tenant_contract_signatures` must carry `tenant_contract_signatures_once` (unique on brokerage and template, m481) and no index `tenant_contract_signatures_once_per_legal_name`; note the row count.
+**BEFORE readback:** not read by this lane. Before applying, `tenant_contract_signatures` must carry `tenant_contract_signatures_once` (unique on brokerage and template, m481) and no index `tenant_contract_signatures_once_after_each`; note the row count and confirm no brokerage holds two signatures of one template (`select brokerage_id, template_id, count(*) from public.tenant_contract_signatures group by 1, 2 having count(*) > 1;` returns no row).
 
-**The change:** drops `tenant_contract_signatures_once` and creates the unique index `tenant_contract_signatures_once_per_legal_name` on (brokerage, template, the signed legal entity's name). No row is rewritten, updated or deleted (m959's immutability is unchanged). Nothing a schema cache records changes.
+**The change:** drops `tenant_contract_signatures_once`, drops the first draft's `tenant_contract_signatures_once_per_legal_name` if it exists, and creates the unique index `tenant_contract_signatures_once_after_each` on (brokerage, template, `signature ->> 'supersedes_signature_id'`, empty for the first signature). Each new signature names the brokerage's latest signature of the template as the one it follows (`lib/legal/subscription-agreement.ts` buildAcceptanceRow, from the sign door's read). Re-signing is keyed on that chain, never on the name string, so a name changed A → B → A is signed again each time. No row is rewritten, updated or deleted (m959's immutability is unchanged). Nothing a schema cache records changes.
 
 **AFTER readback:**
-- **Positive:** a brokerage whose record now names another legal entity signs the same template again, and both signatures are kept.
-- **Negative:** a second signature by the same brokerage, for the same template, under the same legal name is still refused (23505).
+- **Positive:** a brokerage whose record now names another legal entity signs the same template again, and both signatures are kept; a name changed back is signed a third time.
+- **Negative:** a second signature that follows the same earlier signature (a double click, a second tab) is refused (23505), and the door answers with the signature already recorded.
 
-**Rollback:** `drop index if exists public.tenant_contract_signatures_once_per_legal_name;` then `alter table public.tenant_contract_signatures add constraint tenant_contract_signatures_once unique (brokerage_id, template_id);` — this fails while a brokerage holds two signatures of one template; those rows are signed records and are not deleted to make it pass.
+**Rollback:** `drop index if exists public.tenant_contract_signatures_once_after_each;` then `alter table public.tenant_contract_signatures add constraint tenant_contract_signatures_once unique (brokerage_id, template_id);` — this fails while a brokerage holds two signatures of one template; those rows are signed records and are not deleted to make it pass.
 
 **Code waiting on this packet:** none that needs a row. Until it is applied the second signature is refused by m481's constraint; the door (`app/actions/admin/subscription-agreement.ts` signSubscriptionAgreementAction) says the signature was not recorded and the banner keeps asking. It never shows as signed.
 
-## Packet — m1612: the platform company is organized in Florida, with its main office in Santa Rosa County (Dec 31, wave 160 lane LEGAL r3c / r3e — owner 2026-12-31)
+## Packet — m1612: the platform company is organized in Florida, with its main office in Santa Rosa County, on its own legal record (Dec 31, wave 160 lane LEGAL r3c / r3e / r4 — owner 2026-12-31)
 
-File: `supabase/migrations/m1612-the-platform-company-is-organized-in-florida.sql`. Independent of every other packet. The owner said "I'll set the live settings row after merge"; this packet is that row, for the integrator or the owner to run.
+File: `supabase/migrations/m1612-the-platform-company-is-organized-in-florida.sql`. Independent of every other packet. The owner said "I'll set the live settings row after merge"; this packet is that row, for the integrator or the owner to run. Apply it BEFORE any legal approval is recorded in the product: an approval needs the new fingerprint column (below), and until it exists the approval door refuses.
 
-**Status: NOT APPLIED.** Written 2026-12-31; nothing was run against any database.
+**Status: NOT APPLIED.** Written 2026-12-31 and rewritten the same day (legal r4); nothing was run against any database.
 
 **Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres.
 
-**BEFORE readback:** not read by this lane. Read `select id, product_brand from public.platform_settings order by created_at asc nulls last limit 1;` and keep the result: it is the rollback's input.
+**BEFORE readback:** not read by this lane. Read `select id, product_brand, legal_record from public.platform_settings order by created_at asc nulls last limit 1;` (before this packet the `legal_record` column does not exist — read `id, product_brand` then) and keep the result: it is the rollback's input. Confirm `platform_contract_templates` has no `platform_values_sha256` column.
 
-**The change:** a DATA update of one row, no schema change. It merges three keys into `platform_settings.product_brand` of the first settings row and keeps every other key: `stateOfOrganization` 'Florida', `mainOfficeCounty` 'Santa Rosa' and `federalDistrictCourt` 'United States District Court for the Northern District of Florida' (its district includes Santa Rosa County, 28 U.S.C. § 89(a), read 2026-12-31). The Platform Terms read them as the governing law, the venue and arbitration seat, and the federal court (`lib/legal/subscription-agreement.ts` platformForumValues).
+**The change:** two columns and one row. (1) adds `platform_settings.legal_record` (jsonb) — the platform company's legal record, written only by a superadmin after a fresh sign-in (`app/actions/superadmin/platform-legal-record.ts`), never by the marketing brand door. (2) adds `platform_contract_templates.platform_values_sha256` (text, null or a lowercase sha256) with the CHECK `platform_contract_templates_platform_values_sha256_format` — the fingerprint of the approved text filled with the record's values; a version binds and can be accepted only while the record still makes it (`lib/legal/subscription-agreement.ts` approvedPlatformValuesRefusal). (3) writes the first settings row's record: `stateOfOrganization` 'Florida', `mainOfficeCounty` 'Santa Rosa' and `federalDistrictCourt` 'United States District Court for the Northern District of Florida' (its district includes Santa Rosa County, 28 U.S.C. § 89(a), read 2026-12-31), and carries over `legalEntityName` from `product_brand.legalName` and `noticeAddress` from `product_brand.postalAddress` where present. (4) removes the brand kit's copies (`product_brand` minus `legalName` and the three forum keys); `postalAddress` stays on the brand as the mailing address printed on email. `entityTypeAndState` and `noticeEmail` are not written — the owner gives them (OI-LG-2).
 
 **AFTER readback:**
-- **Positive:** the same query returns the three keys beside the keys that were there before, and the Platform Terms bind with "Santa Rosa County, Florida" in the courts sentence and the arbitration seat.
-- **Negative:** no other settings row and no other key of `product_brand` changed; with the county or the court removed, the Platform Terms refuse to bind (an open platform field), never printing a blank.
+- **Positive:** the same query returns `legal_record` holding the three forum values (and the carried-over name and address, where the brand held them) and `product_brand` without those keys; once the owner's approval is recorded in the product, the approved version binds with "Santa Rosa County, Florida" in the courts sentence and the arbitration seat.
+- **Negative:** no other settings row changed; a value that is not a lowercase sha256 is refused by the CHECK (inside `begin; … rollback;`, `update public.platform_contract_templates set platform_values_sha256 = 'not-a-hash' where id = (select id from public.platform_contract_templates limit 1);` fails with 23514); an approval recorded before this packet has no fingerprint, so its version binds no one until the owner approves it again (fail closed); with the county or the court removed from the record, the Platform Terms refuse to bind, never printing a blank.
 
-**Rollback:** write back the `product_brand` kept from the BEFORE readback: `update public.platform_settings set product_brand = '<kept json>'::jsonb where id = '<kept id>';`.
+**Rollback:** write back the kept `product_brand` (`update public.platform_settings set product_brand = '<kept json>'::jsonb where id = '<kept id>';`), then `alter table public.platform_contract_templates drop constraint if exists platform_contract_templates_platform_values_sha256_format;`, `alter table public.platform_contract_templates drop column if exists platform_values_sha256;` and `alter table public.platform_settings drop column if exists legal_record;`. Every approval's fingerprint is lost with the column; no version binds until the packet is applied again and the owner approves again.
 
-**Code waiting on this packet:** none that needs a row. Until it is applied the three fields have no record, so the Platform Terms refuse to bind (fail closed), driven by `test:wave159-l` R3C.
+**Code waiting on this packet:** until it is applied the record reads as not on file and no approval records a fingerprint, so every text that names a platform field binds no one and no approval can be recorded (fail closed). Each use is driven with the column absent by `test:wave159-l` R4:
+
+| file | exported function | read or write | packet-only schema | guard key | assertion id |
+|---|---|---|---|---|---|
+| `lib/platform/platform-legal-record.ts` | loadPlatformLegalRecord | read | platform_settings.legal_record | test:wave159-l | R4-m1612-absent-legal_record-read |
+| `app/actions/superadmin/platform-legal-record.ts` | setPlatformLegalRecordAction | write | platform_settings.legal_record | test:wave159-l | R4-m1612-absent-legal_record-write |
+| `lib/legal/subscription-agreement.ts` | readApprovedPlatformFingerprint | read | platform_contract_templates.platform_values_sha256 | test:wave159-l | R4-m1612-absent-platform_values_sha256-read |
+| `lib/legal/subscription-agreement.ts` | approveSubscriptionTemplate | write | platform_contract_templates.platform_values_sha256 | test:wave159-l | R4-m1612-absent-platform_values_sha256-write |
 
 ## Packet — m1613: a refund is booked once (Dec 31, wave 160 lane LEGAL r3e — owner 2026-12-31)
 

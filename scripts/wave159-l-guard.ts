@@ -235,6 +235,13 @@ function walk(dirRel: string, exts: RegExp, out: string[] = []): string[] {
   return out
 }
 
+/** FIXTURE (legal r4 P1): the fingerprint an approval records — the text filled with the PLATFORM values the case passes (the
+ *  platform group is DERIVED from the product's own filler: what it reports missing, by group, with nothing given). */
+function approvalFingerprintOf(agreement: any, d: { text: string; key?: string | null }, values: Record<string, any> = {}): string | null {
+  const names = new Set((agreement.fillLegalRunTimeFields?.(d.text, d.key ?? null, {})?.missing ?? []).filter((m: any) => m.group === "platform").map((m: any) => m.fieldName))
+  return agreement.fillLegalRunTimeFields?.(d.text, d.key ?? null, Object.fromEntries(Object.entries(values).filter(([k]) => names.has(k))))?.sha256 ?? null
+}
+
 async function main() {
   const agreement = await load("lib/legal/subscription-agreement.ts")
   const privacy = await load("lib/privacy/privacy-notice-evidence.ts")
@@ -775,7 +782,12 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   const bare = (t: string) => t.split("\n").filter((l) => !l.includes(banner)).join("\n").trim()
   // FIXTURE MOVED (review of d415cee67, P1: a receipt taken before the approval does not count after it): the binding now needs the
   // approval TIME, so the fixture row carries one; J3 proves a row without it, or with an unreadable one, binds nothing.
-  const approved = (d: any, over: Record<string, unknown> = {}) => ({ contract_type: d.approvalContractType ?? "subscription_agreement", version_label: d.versionLabel, content_sha256: d.sha256, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: "2026-12-30T12:00:00.000Z", ...over })
+  // FIXTURE MOVED (legal r4, review of a58147f2b P1: the approval binds the FILLED platform values): an approval row now carries the
+  // fingerprint of its text filled with the platform's values as they were approved — DERIVED from the product's own filler, with
+  // the values the case passes to the binding (none here). R4 drives the real approval door and proves a row without it, or with a
+  // moved value, binds nothing.
+  const approvalFp = (d: any, values: Record<string, any> = {}) => approvalFingerprintOf(agreement, d, values)
+  const approved = (d: any, over: Record<string, unknown> = {}) => ({ contract_type: d.approvalContractType ?? "subscription_agreement", version_label: d.versionLabel, content_sha256: d.sha256, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: "2026-12-30T12:00:00.000Z", platform_values_sha256: approvalFp(d), ...over })
   const blanksOf = (d: any): string[] => agreement.openLegalBlanks?.(d.text, d.key) ?? ["openLegalBlanks did not load"]
   // STRICTER ASSERTION (legal r3b, owner 2026-12-31): a PLATFORM field the operator's record does not hold keeps a version from
   // binding as an open blank does — DERIVED from the product's own fill (what it reports missing with no record given), never pinned.
@@ -1005,6 +1017,40 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
     G.__C.user = null
     const anon = await quietly(() => tos.acceptCurrentTosAsCurrentUserAction())
     check("L8 POSITIVE CONTROL with no session the banner's accept refuses (the email is never taken from a request)", !anon.ok)
+    // R4 (legal r4, P2.4) — the brokerage's agreement after a legal-name change, driven through the same status read. The owner of
+    // record may sign it (a link to Billing); an agent seat of the same brokerage is told who signs it and is offered no button; a
+    // person who owes nothing of their own is offered no accept button either (a click could never clear the agreement — no loop).
+    {
+      const B4 = "00000000-0000-4000-8000-0000000004b1", TPL4 = "00000000-0000-4000-8000-0000000004b2"
+      const AG4 = { id: "00000000-0000-4000-8000-0000000004b3", email: "agent-r4@example.test" }
+      const signer = T("users").find((u) => u.email === "signer@example.test")
+      const receiptsBefore = T("platform_tos_acceptances").length
+      const prior = { brokerage: signer?.brokerage_id ?? null, brokerages: mem.tables.brokerages, sigs: mem.tables.tenant_contract_signatures, tpls: T("platform_contract_templates").length, users: T("users").length }
+      if (signer) signer.brokerage_id = B4
+      mem.tables.brokerages = [...(mem.tables.brokerages ?? []), { id: B4, name: "Beta Realty LLC" }]
+      mem.tables.platform_contract_templates.push({ id: TPL4, contract_type: "subscription_agreement", is_active: true, version_label: "v-r4-banner", approval_status: "approved", updated_at: "2027-01-01T00:00:00.000Z" })
+      mem.tables.tenant_contract_signatures = [{ id: "00000000-0000-4000-8000-0000000004b4", brokerage_id: B4, template_id: TPL4, signed_at: "2026-12-01T00:00:00.000Z", signatory: { legal_entity: { name: "Alpha Realty LLC" } } }]
+      // The agent holds the same personal receipts as the owner, so the agreement is the only thing outstanding for either.
+      mem.tables.users.push({ id: AG4.id, email: AG4.email, user_type: "agent", platform_role: null, brokerage_id: B4 })
+      for (const r of T("platform_tos_acceptances").filter((x) => x.email === "signer@example.test")) mem.tables.platform_tos_acceptances.push({ ...r, id: undefined, email: AG4.email })
+      G.__C.user = { id: signer?.id, email: "signer@example.test" }
+      const own = await quietly(() => tos.checkCurrentUserTosStatusAction())
+      G.__C.user = { id: AG4.id, email: AG4.email }
+      const ag = await quietly(() => tos.checkCurrentUserTosStatusAction())
+      const agRow = T("users").find((u) => u.id === AG4.id); if (agRow) agRow.user_type = "broker_owner"
+      const agPromoted = await quietly(() => tos.checkCurrentUserTosStatusAction())
+      G.__C.user = null
+      check("R4 (P2.4) after a legal-name change the owner of record is asked to sign the agreement again, with a link to Billing, and is offered no accept button (nothing of their own is owed)",
+        own.ok && own.needsAcceptance === true && own.personalAcceptance === false && own.agreement?.canSign === true && own.agreement?.href === "/dashboard/admin/billing" && /signed as "Alpha Realty LLC"/.test(own.agreement?.title ?? ""), own)
+      check("R4 (P2.4) an AGENT seat of the same brokerage sees no accept button and cannot sign it: told who signs it, nothing for it to click",
+        ag.ok && ag.needsAcceptance === true && ag.personalAcceptance === false && ag.agreement?.canSign === false, ag)
+      check("R4 (P2.4) CONTROL the same person on a seat that may obligate the brokerage is offered the signature (the seat is what decides)", agPromoted.ok && agPromoted.agreement?.canSign === true, agPromoted)
+      if (signer) signer.brokerage_id = prior.brokerage
+      mem.tables.brokerages = prior.brokerages; mem.tables.tenant_contract_signatures = prior.sigs
+      mem.tables.platform_contract_templates.splice(prior.tpls); mem.tables.users.splice(prior.users); mem.tables.platform_tos_acceptances.splice(receiptsBefore)
+      if (prior.brokerages === undefined) delete mem.tables.brokerages
+      if (prior.sigs === undefined) delete mem.tables.tenant_contract_signatures
+    }
 
     G.__C.user = { id: "00000000-0000-4000-8000-0000000000c1", email: "staff@example.test" }
     const log = await quietly(() => tos.listTosAcceptancesAction())
@@ -1079,6 +1125,7 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
 // The billing promises (B-02, B-03, the cancellation confirmation) are driven on the billing harness: scripts/wave160-lp2-guard.ts
 // 9t-6a to 9t-6h.
 async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) => string }) {
+  const approvalFp = (d: any, values: Record<string, any> = {}) => approvalFingerprintOf(ctx.agreement, d, values)
   const { agreement, contentHash } = ctx
   section("O — the legal lane's promises, driven: the clause-map gate, receipts and the approval time, earlier versions, the generator, the likeness schedule")
   const gen = await load("scripts/generate-platform-legal-texts.ts")
@@ -1120,14 +1167,16 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
     && counts({ binding: true, approvedAt: T, activeSince: A2 }, A2) && !counts({ binding: true, approvedAt: T, activeSince: null }, later) && !counts({ binding: true, approvedAt: T }, later))
   if (sub) {
     const fs = (() => { const t = fillBlanks(String(sub.text)); return { ...sub, approvalContractType: "subscription_agreement", text: t, sha256: contentHash(t), openPromises: [] } })()
-    const row = (o: Record<string, unknown>) => [{ contract_type: fs.approvalContractType ?? "subscription_agreement", version_label: fs.versionLabel, content_sha256: fs.sha256, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: T, ...o }]
+    // FIXTURE MOVED (legal r4 P1): the row carries its approval's platform fingerprint (approvalFp above).
+    const row = (o: Record<string, unknown>) => [{ contract_type: fs.approvalContractType ?? "subscription_agreement", version_label: fs.versionLabel, content_sha256: fs.sha256, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: T, platform_values_sha256: approvalFp(fs), ...o }]
     const since = (o: Record<string, unknown>) => agreement.legalDocumentBinding(fs, row(o))
     const a = since({ updated_at: A2 }), b = since({ updated_at: before }), c = since({})
     check("O2 the version's activation time is read from its ACTIVE approval row: the later of the approval and the row's last write (activation stamps it); a row with no write time still binds but counts no receipt",
       a.binding === true && a.activeSince === A2 && b.binding === true && b.activeSince === T && c.binding === true && c.activeSince === null, { a, b, c })
     const src0 = blankComments(raw("lib/legal/subscription-agreement.ts"))
+    // WORDING MOVED (legal r4 P1): the read also names each approval's id, so its platform fingerprint is read for it on its own.
     check("O2 the document-state reader asks the store for that write time on the active approvals it judges",
-      /\.select\("contract_type, version_label, content_sha256, approval_status, is_active, approved_by, approved_at, updated_at"\)\s*\.in\("contract_type", \[\.\.\.LEGAL_APPROVAL_CONTRACT_TYPES\]\)\.eq\("is_active", true\)/.test(src0)
+      /\.select\("id, contract_type, version_label, content_sha256, approval_status, is_active, approved_by, approved_at, updated_at"\)\s*\.in\("contract_type", \[\.\.\.LEGAL_APPROVAL_CONTRACT_TYPES\]\)\.eq\("is_active", true\)/.test(src0)
       && /is_active: true, updated_at: now/.test(src0))
   }
   check("O2 CONTRAST a receipt for a version that binds no one is the labeled acknowledgment it always was (counts at any time)", typeof counts === "function" && counts({ binding: false, approvedAt: null }, before) && counts({ binding: false }, null))
@@ -1213,14 +1262,18 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
     check("R3B a value that is itself a blank or empty fills nothing (no value is invented from it)", fillFn(planted, "subscription_agreement", { EFFECTIVE_DATE: v("EFFECTIVE_DATE", "[[EFFECTIVE_DATE]]"), PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "  ") }).missing.length === 2)
     // Binding: a platform field with no record binds no one; the same document with the record binds (approval and all else equal).
     const pd = { key: "subscription_agreement", versionLabel: "v-r3b", text: "Notices go to [[PLATFORM_NOTICE_EMAIL]].", approvalContractType: "subscription_agreement", openPromises: [] as any[] }
-    const pdSha = contentHash(pd.text), pdRow = [{ contract_type: "subscription_agreement", version_label: "v-r3b", content_sha256: pdSha, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: "2027-01-01T00:00:00.000Z", updated_at: "2027-01-01T00:00:00.000Z" }]
+    // FIXTURE MOVED (legal r4 P1): the approval carries the fingerprint of the text filled with the notice email it was approved with.
+    const pdValues = { PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "notices@platform.example", "platform_settings") }
+    const pdSha = contentHash(pd.text), pdRow = [{ contract_type: "subscription_agreement", version_label: "v-r3b", content_sha256: pdSha, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: "2027-01-01T00:00:00.000Z", updated_at: "2027-01-01T00:00:00.000Z", platform_values_sha256: approvalFp(pd, pdValues) }]
     const noRecord = agreement.legalDocumentBinding({ ...pd, sha256: pdSha }, pdRow)
     check("R3B an approved, active version whose platform field the operator's record does not hold binds no one, and says which field", noRecord.binding === false && /PLATFORM_NOTICE_EMAIL/.test(noRecord.reason), noRecord)
     check("R3B CONTROL the same version with the record holding the field binds (so the record is the one thing that held it)",
       agreement.legalDocumentBinding({ ...pd, sha256: pdSha }, pdRow, { PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "notices@platform.example", "platform_settings") }).binding === true)
     // Signing: the agreement is signed FILLED, or refused naming the field; the stored copy verifies against the filled fingerprint.
     const tplText = "Subscription terms. Effective date: [[EFFECTIVE_DATE]]. Notices: [[PLATFORM_NOTICE_EMAIL]]."
-    const tpl = { id: "t1", version: 3, version_label: "v-r3b", content_sha256: contentHash(tplText), approval_status: "approved", body_text: tplText, body_storage_path: null, is_active: true, contract_type: "subscription_agreement" }
+    // FIXTURE MOVED (legal r4 P1): the template's approval recorded the platform fingerprint with the notice email below.
+    const tpl = { id: "t1", version: 3, version_label: "v-r3b", content_sha256: contentHash(tplText), approval_status: "approved", body_text: tplText, body_storage_path: null, is_active: true, contract_type: "subscription_agreement",
+      platform_values_sha256: approvalFp({ text: tplText, key: "subscription_agreement" }, { PLATFORM_NOTICE_EMAIL: v("PLATFORM_NOTICE_EMAIL", "notices@platform.example", "platform_settings") }) }
     const base = { template: tpl, signedName: "Pat Signer", signedTitle: "Broker of Record", signer: { id: "u1", email: "pat@example.test", userType: "broker_owner" }, authority: { authorized: true, basis: ["fixture"], refusal: null, multiLocation: false }, legalEntity: { name: "Alpha Realty LLC" }, ip: null, userAgent: null, now: new Date("2027-01-02T15:00:00.000Z") }
     const sub = subVals({ acceptedAt: base.now, brokerage: { name: "Alpha Realty LLC", email: "privacy@alpha.example" } })
     const refused = agreement.buildAcceptanceRow({ ...base, fieldValues: sub })
@@ -1251,7 +1304,9 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
     check("R3B the Billing door fills the agreement on screen and at signing from the SESSION tenant's own brokerage row (twice, each read fresh) and the platform record, through the one filler",
       doorWired(door) && /canSign: canSign && !fill\?\.missing\.length/.test(door) && /signedLegalNameChanged\(existing\.signatory, values\.legalName\)/.test(door))
     check("R3B CONTROL the finder sees a door that takes the tenant from the request", !doorWired(door.replace('.eq("id", caller.brokerage_id).maybeSingle()', '.eq("id", input.brokerageId).maybeSingle()')))
-    const bannerWired = (t: string) => /const renamed = await agreementSignedUnderEarlierName\(svc, user\.email\)/.test(t) && /\|\| !!renamed/.test(t) && /\.\.\.\(renamed \? \[renamed\] : \[\]\)/.test(t)
+    // WORDING MOVED (legal r4 P2.4): the renamed agreement is returned as its own item (agreement), apart from the person's own
+    // documents, so the banner can offer its signature only to a seat that may sign it. R4 drives who sees what.
+    const bannerWired = (t: string) => /const renamed = await agreementSignedUnderEarlierName\(svc, user\.email\)/.test(t) && /\|\| !!renamed/.test(t) && /agreement: renamed \? \{ title: renamed\.title, href: renamed\.href, versionLabel: renamed\.versionLabel, canSign \} : null/.test(t)
     check("R3B a brokerage that signed under another legal name is asked again through the re-acceptance banner's status read (needs acceptance, named, linked to Billing)", bannerWired(tos) && /href: "\/dashboard\/admin\/billing"/.test(tos))
     check("R3B CONTROL the finder sees a status read that drops the renamed agreement", !bannerWired(tos.replace("|| !!renamed", "")))
     check("R3B the sign-up acceptance records each document's filled fingerprint and values in its evidence, and refuses a binding document a record cannot fill",
@@ -1278,19 +1333,24 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
       const mig = stripComments(raw("supabase/migrations/m1612-the-platform-company-is-organized-in-florida.sql"))
       const recorded: Record<string, string> = {}
       for (const m of mig.matchAll(/'(stateOfOrganization|mainOfficeCounty|federalDistrictCourt)'\s*,\s*'([^']+)'/g)) recorded[m[1]] = m[2]
-      check(`R3C the settings record the integrator applies holds the owner's state, main-office county and federal court as values (${Object.entries(recorded).map(([k, x]) => `${k}=${x}`).join("; ")}), merged over the record's other keys`,
-        recorded.stateOfOrganization === "Florida" && recorded.mainOfficeCounty === "Santa Rosa" && /Northern District of Florida$/.test(recorded.federalDistrictCourt ?? "") && /product_brand\s*=\s*coalesce\(product_brand,\s*'\{\}'::jsonb\)\s*\|\|/.test(mig), recorded)
-      const brandSvc = (brand: unknown) => ({ from: () => ({ select: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { product_brand: brand }, error: null }) }) }) }) })
+      // FIXTURE MOVED (legal r4 P1): the values are written to the company's legal record (platform_settings.legal_record), merged over
+      // its other keys, and the brand kit's copies are removed — the marketing brand write can no longer reach them.
+      check(`R3C the settings record the integrator applies holds the owner's state, main-office county and federal court as values (${Object.entries(recorded).map(([k, x]) => `${k}=${x}`).join("; ")}), merged over the legal record's other keys, and the brand kit keeps no copy`,
+        recorded.stateOfOrganization === "Florida" && recorded.mainOfficeCounty === "Santa Rosa" && /Northern District of Florida$/.test(recorded.federalDistrictCourt ?? "")
+        && /legal_record\s*=\s*jsonb_strip_nulls\(coalesce\(legal_record,\s*'\{\}'::jsonb\)\s*\|\|/.test(mig)
+        && /product_brand\s*=\s*coalesce\(product_brand,\s*'\{\}'::jsonb\)\s*-\s*'legalName'\s*-\s*'stateOfOrganization'\s*-\s*'mainOfficeCounty'\s*-\s*'federalDistrictCourt'/.test(mig), recorded)
+      // FIXTURE MOVED (legal r4 P1): the store the values are read from is the legal record, not the brand kit.
+      const brandSvc = (record: unknown) => ({ from: () => ({ select: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { id: "ps-1", legal_record: record, updated_at: null }, error: null }) }) }) }) })
       const stateOnly = await loadPlatform(brandSvc({ stateOfOrganization: recorded.stateOfOrganization }))
       const full = await loadPlatform(brandSvc(recorded))
       const fs1 = fill(terms.text, "platform_terms", stateOnly), fs2 = fill(terms.text, "platform_terms", full)
       const forum = ["GOVERNING_LAW", "VENUE", "FEDERAL_VENUE"]
       check("R3C FLORIDA FIXTURE the state alone fills the governing law (\"the State of Florida\", from stateOfOrganization) and leaves the county and the federal court open in the platform group — neither is guessed from the state",
-        /governed by the law of the State of Florida,/.test(fs1.text) && stateOnly.GOVERNING_LAW?.sourceField === "platform_settings.product_brand.stateOfOrganization"
+        /governed by the law of the State of Florida,/.test(fs1.text) && stateOnly.GOVERNING_LAW?.sourceField === "platform_settings.legal_record.stateOfOrganization" /* WORDING MOVED (legal r4 P1): was product_brand */
         && ["VENUE", "FEDERAL_VENUE"].every((n) => fs1.missing.some((m) => m.fieldName === n && m.group === "platform")), fs1.missing)
       check("R3C FLORIDA FIXTURE with the record whole, the arbitration is seated in Santa Rosa County, Florida, and a court claim is heard in the state courts located there or in the United States District Court for the Northern District of Florida — each value naming its record",
         /seated in Santa Rosa County, Florida, and/.test(fs2.text) && /state courts located in Santa Rosa County, Florida, or in the United States District Court for the Northern District of Florida\./.test(fs2.text)
-        && !fs2.missing.some((m) => forum.includes(m.fieldName)) && forum.every((n) => /^platform_settings\.product_brand\./.test(full[n]?.sourceField ?? "")), fs2.missing)
+        && !fs2.missing.some((m) => forum.includes(m.fieldName)) && forum.every((n) => /^platform_settings\.legal_record\./.test(full[n]?.sourceField ?? "")) /* WORDING MOVED (legal r4 P1) */, fs2.missing)
       // The documents that take the forum from the record (derived: their declared fields include one) type none of it in. Another
       // text may name a state's own law as an example (the calling terms cite Florida's calling hours) — that is not the forum.
       const placeWords = /Florida|Santa Rosa|Northern District/
@@ -1300,15 +1360,20 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
       check("R3C POSITIVE CONTROL the same finder sees them in the filled Platform Terms", placeWords.test(fs2.text))
       const forumDoc = { key: "platform_terms", versionLabel: "v-r3c", text: "Law: [[GOVERNING_LAW]]. Seat: [[VENUE]]. Court: [[FEDERAL_VENUE]].", approvalContractType: "platform_terms", openPromises: [] as any[] }
       const fdSha = contentHash(forumDoc.text)
-      const fdRow = [{ contract_type: "platform_terms", version_label: "v-r3c", content_sha256: fdSha, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: "2027-01-01T00:00:00.000Z", updated_at: "2027-01-01T00:00:00.000Z" }]
+      // FIXTURE MOVED (legal r4 P1): the approval recorded the forum it was approved with (the whole Florida record).
+      const fdRow = [{ contract_type: "platform_terms", version_label: "v-r3c", content_sha256: fdSha, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: "2027-01-01T00:00:00.000Z", updated_at: "2027-01-01T00:00:00.000Z", platform_values_sha256: approvalFp(forumDoc, full) }]
       const noCounty = agreement.legalDocumentBinding({ ...forumDoc, sha256: fdSha }, fdRow, stateOnly)
       check("R3C an approved, active version whose county and federal court the record does not hold binds no one, and names them (fail closed)", noCounty.binding === false && /VENUE/.test(noCounty.reason) && /FEDERAL_VENUE/.test(noCounty.reason), noCounty)
       check("R3C CONTROL the same version with the whole Florida record binds", agreement.legalDocumentBinding({ ...forumDoc, sha256: fdSha }, fdRow, full).binding === true)
-      const { resolveProductBrand } = await import("../lib/platform/product-brand")
-      const kept = resolveProductBrand({ ...recorded, legalName: "x" }), refusedPlace = resolveProductBrand({ mainOfficeCounty: "Santa Rosa'; drop table x;--", federalDistrictCourt: "<b>court</b>", stateOfOrganization: "F1orida" })
-      check("R3C the brand record keeps the three values through its one resolver (so a later brand save keeps them) and refuses anything that is not a place or court name",
-        kept.stateOfOrganization === recorded.stateOfOrganization && kept.mainOfficeCounty === recorded.mainOfficeCounty && kept.federalDistrictCourt === recorded.federalDistrictCourt
-        && refusedPlace.mainOfficeCounty === null && refusedPlace.federalDistrictCourt === null && refusedPlace.stateOfOrganization === null, { kept, refusedPlace })
+      // FIXTURE MOVED (legal r4 P1): the three values are kept by the LEGAL record's one resolver (nextPlatformLegalRecord), which
+      // refuses — by name, changing nothing — anything that is not a place or a court name. The brand kit no longer holds them (R4).
+      const legalRec = await import("../lib/platform/platform-legal-record")
+      const emptyRec = { legalEntityName: null, entityTypeAndState: null, noticeAddress: null, noticeEmail: null, stateOfOrganization: null, mainOfficeCounty: null, federalDistrictCourt: null }
+      const keptR = legalRec.nextPlatformLegalRecord(emptyRec, recorded as any)
+      const refusedR = legalRec.nextPlatformLegalRecord(keptR.ok ? keptR.record : emptyRec, { mainOfficeCounty: "Santa Rosa'; drop table x;--", federalDistrictCourt: "<b>court</b>", stateOfOrganization: "F1orida" })
+      check("R3C the legal record keeps the three values through its one resolver and refuses anything that is not a place or court name, naming each and changing nothing",
+        keptR.ok === true && keptR.record.stateOfOrganization === recorded.stateOfOrganization && keptR.record.mainOfficeCounty === recorded.mainOfficeCounty && keptR.record.federalDistrictCourt === recorded.federalDistrictCourt
+        && refusedR.ok === false && /state of organization/.test(refusedR.error) && /county of the main office/.test(refusedR.error) && /federal district court/.test(refusedR.error) && /Nothing was changed/.test(refusedR.error), { keptR, refusedR })
       // The higher limit covers a send the platform's own controls should have blocked, and names only the controls the code has.
       // The higher-limit clause and the list it introduces (up to the next paragraph that is not a list item).
       const at = terms.text.indexOf("two times"), higher = (at < 0 ? "" : terms.text.slice(at).split(/\n\n(?!- )/)[0]) as string
@@ -1323,6 +1388,185 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
         refunds.length > 0 && /through our payment processor, to the original payment method/.test(refunds) && /at our discretion/.test(refunds) && /No refund is made automatically\./.test(refunds) && !fourteen(refunds), refunds.slice(0, 300))
       check("R3C CONTROL the finder sees a 14-day refund promise planted in the section", fourteen(`${refunds} We refund an annual plan canceled within 14 days.`))
     } else check("R3C loadPlatformLegalFieldValues, the filler and the Platform Terms and Subscription Agreement texts load", false)
+  }
+
+  // ── R4 (legal r4, review of a58147f2b P1, P2.4 and P2.5) ─ THE PLATFORM COMPANY'S LEGAL RECORD. The facts that fill the platform's
+  // own fields (its legal name, entity type and state, notice address and email, state of organization, main-office county and
+  // federal court) are one record, platform_settings.legal_record, changed only by a superadmin after a fresh sign-in, with the old
+  // and new value recorded BEFORE the write; the marketing brand door refuses every one of them. An approval records the fingerprint
+  // of its text filled with those values; a later change un-binds it (no tenant can accept it) until the owner approves it again,
+  // the same value written again does not, and a record that cannot be read fails closed. Driven in memory (SIMULATED).
+  section("R4 — the platform legal record: only a superadmin after step-up changes it; an approval binds the platform values it was approved with")
+  {
+    const brandDoor = await load("app/actions/superadmin/platform-brand.ts")
+    const recordDoor = await load("app/actions/superadmin/platform-legal-record.ts")
+    const legalRec = await load("lib/platform/platform-legal-record.ts")
+    const quiet4 = async <X>(fn: () => Promise<X> | X): Promise<Awaited<X>> => { const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}; try { return await fn() } finally { console.error = e; console.warn = w } }
+    if (typeof brandDoor.setProductBrandAction === "function" && typeof recordDoor.setPlatformLegalRecordAction === "function" && typeof legalRec.loadPlatformLegalRecord === "function"
+      && typeof agreement.approveSubscriptionTemplate === "function" && typeof agreement.readApprovedPlatformFingerprint === "function") {
+      // The register rows of packet m1612 cite these ids (docs/operations/WAVE159-OWNER-SQL-PACKETS.md, Code waiting on this packet).
+      const ABSENT_RECORD_READ = "R4-m1612-absent-legal_record-read", ABSENT_RECORD_WRITE = "R4-m1612-absent-legal_record-write"
+      const ABSENT_FP_READ = "R4-m1612-absent-platform_values_sha256-read", ABSENT_FP_WRITE = "R4-m1612-absent-platform_values_sha256-write"
+      const SA = { id: "00000000-0000-4000-8000-0000000004a1", email: "owner@platform.example" }
+      const MK = { id: "00000000-0000-4000-8000-0000000004a2", email: "marketing@platform.example" }
+      const PS = "00000000-0000-4000-8000-0000000004a3", TPL = "00000000-0000-4000-8000-0000000004a4", AT = "2027-01-01T00:00:00.000Z"
+      const FL = { legalEntityName: "Fixture Platform Company LLC", entityTypeAndState: "Florida limited liability company", noticeAddress: "1 Fixture Way, Fixture City, FL 00000",
+        noticeEmail: "notices@platform.example", stateOfOrganization: "Florida", mainOfficeCounty: "Santa Rosa", federalDistrictCourt: "United States District Court for the Northern District of Florida" }
+      const R4_TEXT = "Subscription terms (fixture). Effective date: [[EFFECTIVE_DATE]]. Notices to us go to [[PLATFORM_NOTICE_EMAIL]]."
+      const world = (record: unknown = FL, opts: Record<string, unknown> = {}) => memSupabase({
+        users: [{ id: SA.id, email: SA.email, user_type: null, platform_role: "superadmin", brokerage_id: null }, { id: MK.id, email: MK.email, user_type: null, platform_role: "marketing", brokerage_id: null }],
+        platform_settings: [{ id: PS, product_brand: { name: "Fixture OS", postalAddress: "1 Mail Way, Fixture City, FL 00000" }, legal_record: record, updated_at: AT, created_at: "2026-01-01T00:00:00.000Z" }],
+        platform_contract_templates: [{ id: TPL, name: "Subscription Agreement", contract_type: "subscription_agreement", version: 1, version_label: "v-r4-fixture", body_text: R4_TEXT, body_storage_path: null, content_sha256: contentHash(R4_TEXT), approval_status: "draft", is_active: true, updated_at: AT }],
+        superadmin_audit_log: [], platform_role_capability_overrides: [],
+      }, { uuidIds: true, ...opts } as any)
+      const as4 = async (who: unknown, fn: () => Promise<any>) => { G.__C.user = who; try { return await quiet4(fn) } finally { G.__C.user = null } }
+      const fresh = (u: { id: string; email: string }) => ({ ...u, last_sign_in_at: new Date().toISOString() })
+      const staleSignIn = (u: { id: string; email: string }) => ({ ...u, last_sign_in_at: "2020-01-01T00:00:00.000Z" })
+      const evid = (mm: any, action: string): any[] => (mm.tables.superadmin_audit_log ?? []).filter((r: any) => r.action === action)
+      const recordOf = (mm: any) => { const { recordedAt: _stamp, ...rest } = (mm.tables.platform_settings[0]?.legal_record ?? {}) as Record<string, unknown>; return rest }
+      const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+      const docOf = () => ({ key: "subscription_agreement", versionLabel: "v-r4-fixture", text: R4_TEXT, sha256: contentHash(R4_TEXT), approvalContractType: "subscription_agreement", openPromises: [] as any[] })
+      const bindIn = async (mm: any, rows?: any[]) => agreement.legalDocumentBinding(docOf(), rows ?? [{ ...mm.tables.platform_contract_templates[0] }], await agreement.loadPlatformLegalFieldValues(mm))
+      const prevMem = G.__C.mem
+      const m = world(); G.__C.mem = m
+
+      // (1) a marketing seat cannot write a legal field
+      const mkLegal = await as4(fresh(MK), () => brandDoor.setProductBrandAction({ stateOfOrganization: "Delaware" }))
+      const mkName = await as4(fresh(MK), () => brandDoor.setProductBrandAction({ legalName: "Another Company LLC" }))
+      const mkRecord = await as4(fresh(MK), () => recordDoor.setPlatformLegalRecordAction({ change: { stateOfOrganization: "Delaware" }, readAt: null }))
+      check("R4 a MARKETING seat cannot change a legal field: the brand door refuses the state of organization and the legal name, naming each, and the legal record's own door refuses the seat; the record is as it was and nothing is recorded",
+        mkLegal?.ok === false && /stateOfOrganization/.test(mkLegal.error) && /legal record/.test(mkLegal.error) && mkName?.ok === false && /legalName/.test(mkName.error)
+        && mkRecord?.ok === false && /superadmin/i.test(mkRecord.error) && same(recordOf(m), FL) && evid(m, "platform_legal_record.change").length === 0, { mkLegal, mkName, mkRecord })
+      const mkBrand = await as4(fresh(MK), () => brandDoor.setProductBrandAction({ name: "Fixture OS Two" }))
+      const storedBrand = (m.tables.platform_settings[0].product_brand ?? {}) as Record<string, unknown>
+      const legalKeysInBrand = ["legalName", ...legalRec.PLATFORM_LEGAL_RECORD_KEYS].filter((k) => k in storedBrand)
+      check("R4 CONTROL the same marketing seat saves the brand itself (so what refused above is the legal-field rule, not the seat); the stored brand holds no legal key, and the legal name the brand shows is read from the legal record",
+        mkBrand?.ok === true && storedBrand.name === "Fixture OS Two" && legalKeysInBrand.length === 0 && mkBrand.brand?.legalName === FL.legalEntityName && same(recordOf(m), FL), { mkBrand, legalKeysInBrand })
+      const brandSrc = stripComments(raw("app/actions/superadmin/platform-brand.ts"))
+      const brandRefuses = (src: string) => /const legalKeys = \["legalName", \.\.\.PLATFORM_LEGAL_RECORD_KEYS\]\.filter\(/.test(src) && /if \(legalKeys\.length\) return \{ ok: false/.test(src) && /product_brand: storedProductBrand\(next\)/.test(src)
+      check("R4 CONTROL the brand door's refusal is read from the one key list (the record's), and a door that writes the brand unstripped is caught", brandRefuses(brandSrc) && !brandRefuses(brandSrc.split("product_brand: storedProductBrand(next)").join("product_brand: next")))
+
+      // (2) the record's door: superadmin, step-up, evidence first, compare-and-set
+      const noStep = await as4(staleSignIn(SA), () => recordDoor.setPlatformLegalRecordAction({ change: { noticeEmail: "legal@platform.example" }, readAt: null }))
+      check("R4 a superadmin whose session is not fresh (no recent sign-in, no second factor) is refused, and nothing is written or recorded",
+        noStep?.ok === false && same(recordOf(m), FL) && evid(m, "platform_legal_record.change").length === 0, noStep)
+      const appr = await quiet4(() => agreement.approveSubscriptionTemplate(m, { templateId: TPL, actorUserId: SA.id, note: "Approved by the owner (fixture), 2027-01-01" }))
+      const fp1 = m.tables.platform_contract_templates[0].platform_values_sha256
+      const b0 = await bindIn(m)
+      check("R4 the approval door records the fingerprint of the text filled with the platform's values as they stand, and the approved version binds",
+        appr?.ok === true && /^[0-9a-f]{64}$/.test(String(fp1 ?? "")) && b0.binding === true, { appr, fp1, b0 })
+      const mNo = world({ ...FL, noticeEmail: null })
+      const apprNo = await quiet4(() => agreement.approveSubscriptionTemplate(mNo, { templateId: TPL, actorUserId: SA.id, note: "Approved by the owner (fixture), 2027-01-01" }))
+      check("R4 an approval is refused while the legal record does not hold a platform field the text names, naming it, and nothing is approved",
+        apprNo?.ok === false && /PLATFORM_NOTICE_EMAIL/.test(apprNo.error) && /Nothing was approved/.test(apprNo.error) && mNo.tables.platform_contract_templates[0].approval_status === "draft", apprNo)
+      const again = await as4(fresh(SA), () => recordDoor.setPlatformLegalRecordAction({ change: { noticeEmail: "NOTICES@platform.example", stateOfOrganization: "Florida" }, readAt: null }))
+      const b1 = await bindIn(m)
+      check("R4 the SAME values written again change nothing: no write, no evidence, and the approved version still binds",
+        again?.ok === true && again.changed?.length === 0 && evid(m, "platform_legal_record.change").length === 0 && same(recordOf(m), FL) && m.tables.platform_settings[0].legal_record?.recordedAt === undefined && b1.binding === true, { again, b1 })
+      const staleRead = await as4(fresh(SA), () => recordDoor.setPlatformLegalRecordAction({ change: { noticeEmail: "legal@platform.example" }, readAt: "2026-06-01T00:00:00.000Z" }))
+      check("R4 a change made from an older copy of the record is refused and writes nothing (compare-and-set on the record's own stamp)",
+        staleRead?.ok === false && /changed since/.test(staleRead.error) && same(recordOf(m), FL) && evid(m, "platform_legal_record.change").length === 0, staleRead)
+      const mRef = world(FL, { refuse: { superadmin_audit_log: "permission denied for table superadmin_audit_log" } }); G.__C.mem = mRef
+      const noEv = await as4(fresh(SA), () => recordDoor.setPlatformLegalRecordAction({ change: { noticeEmail: "legal@platform.example" }, readAt: null }))
+      check("R4 a change whose evidence cannot be recorded is not made: the evidence is written BEFORE the change", noEv?.ok === false && /could not be recorded/.test(noEv.error) && same(recordOf(mRef), FL), noEv)
+      G.__C.mem = m
+
+      // (3) a changed value un-binds; the owner's approval again binds; Florida → Delaware
+      const moved = await as4(fresh(SA), () => recordDoor.setPlatformLegalRecordAction({ change: { noticeEmail: "legal@platform.example" }, readAt: null }))
+      const ev = evid(m, "platform_legal_record.change")[0], rc = evid(m, "platform_legal_record.updated")[0]
+      check("R4 a superadmin after a fresh sign-in changes a value: the evidence names who, the old value and the new one, a receipt follows the write, and the record holds the new value with its own stamp",
+        moved?.ok === true && moved.changed?.length === 1 && moved.changed[0].key === "noticeEmail" && ev?.actor_user_id === SA.id && ev?.details?.changed?.[0]?.from === "notices@platform.example"
+        && ev?.details?.changed?.[0]?.to === "legal@platform.example" && !!rc && m.tables.platform_settings[0].legal_record?.noticeEmail === "legal@platform.example" && typeof m.tables.platform_settings[0].legal_record?.recordedAt === "string", { moved, ev })
+      const b2 = await bindIn(m)
+      check("R4 the change UN-BINDS the version approved with the old value: it binds no one, saying the record changed since its approval", b2.binding === false && /legal record has changed since this version was approved/.test(b2.reason), b2)
+      const signBase = { template: { ...m.tables.platform_contract_templates[0] }, signedName: "Pat Signer", signedTitle: "Broker of Record", signer: { id: "u1", email: "pat@example.test", userType: "broker_owner" },
+        authority: { authorized: true, basis: ["fixture"], refusal: null, multiLocation: false }, legalEntity: { name: "Alpha Realty LLC" }, ip: null, userAgent: null, now: new Date("2027-01-02T15:00:00.000Z") }
+      const eff = { EFFECTIVE_DATE: { fieldName: "EFFECTIVE_DATE", value: "January 2, 2027", confidence: "high", sourceField: "the moment of acceptance" } }
+      const signMoved = agreement.buildAcceptanceRow({ ...signBase, fieldValues: { ...(await agreement.loadPlatformLegalFieldValues(m)), ...eff } })
+      const signFl = agreement.buildAcceptanceRow({ ...signBase, fieldValues: { ...(await agreement.loadPlatformLegalFieldValues(world(FL))), ...eff } })
+      check("R4 no tenant can accept it: the signature is refused with that reason and nothing is signed; CONTROL with the values it was approved with the same version is signed",
+        signMoved.ok === false && /has changed since this version was approved/.test(signMoved.error) && /Nothing was signed/.test(signMoved.error) && signFl.ok === true, { signMoved, signFl: signFl.ok })
+      const reAppr = await quiet4(() => agreement.approveSubscriptionTemplate(m, { templateId: TPL, actorUserId: SA.id, note: "Approved again by the owner (fixture), 2027-01-03" }))
+      const b3 = await bindIn(m)
+      check("R4 the owner's approval again, in the product, records the new fingerprint and the version binds again", reAppr?.ok === true && b3.binding === true && m.tables.platform_contract_templates[0].platform_values_sha256 !== fp1, b3)
+      const forumDoc = { key: "platform_terms", versionLabel: "v-r4-forum", text: "Law: [[GOVERNING_LAW]]. Seat: [[VENUE]]. Court: [[FEDERAL_VENUE]].", approvalContractType: "platform_terms", openPromises: [] as any[] }
+      const flValues = await agreement.loadPlatformLegalFieldValues(world(FL))
+      const deValues = await agreement.loadPlatformLegalFieldValues(world({ ...FL, stateOfOrganization: "Delaware", mainOfficeCounty: "New Castle", federalDistrictCourt: "United States District Court for the District of Delaware" }))
+      const fRow = [{ contract_type: "platform_terms", version_label: "v-r4-forum", content_sha256: contentHash(forumDoc.text), approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: AT, updated_at: AT, platform_values_sha256: approvalFp(forumDoc, flValues) }]
+      const fb = (vals: any) => agreement.legalDocumentBinding({ ...forumDoc, sha256: contentHash(forumDoc.text) }, fRow, vals)
+      check("R4 Florida becomes Delaware on the record: the Platform Terms approved with Florida's law and courts bind no one (the text with its blanks open is the same); CONTROL with Florida they bind",
+        fb(deValues).binding === false && /changed since/.test(fb(deValues).reason) && fb(flValues).binding === true, { de: fb(deValues), fl: fb(flValues).binding })
+      const noFp = agreement.legalDocumentBinding(docOf(), [{ ...m.tables.platform_contract_templates[0], platform_values_sha256: null }], await agreement.loadPlatformLegalFieldValues(m))
+      check("R4 an approval that records no platform fingerprint (made before the record existed) binds no one until the owner approves it again", noFp.binding === false && /does not record the platform company's values/.test(noFp.reason), noFp)
+
+      // (4) the record missing or unreadable: fail closed (m1612 NOT APPLIED — the register rows cite these)
+      const approvedRow = [{ ...m.tables.platform_contract_templates[0] }]
+      const noCol = world(FL, { missingColumns: { platform_settings: ["legal_record"] } })
+      const readNoCol = await legalRec.loadPlatformLegalRecord(noCol)
+      const gone = await bindIn(world(null), approvedRow), noRow = await bindIn(memSupabase({ platform_settings: [] }), approvedRow), colGone = await bindIn(noCol, approvedRow)
+      check(`${ABSENT_RECORD_READ}: with the legal record missing — no record, no settings row, or its column not yet added (m1612) — the approved version binds no one, naming the field; the read's refusal names the column`,
+        [gone, noRow, colGone].every((b) => b.binding === false && /PLATFORM_NOTICE_EMAIL/.test(b.reason)) && readNoCol.ok === false && /column "legal_record"/.test(readNoCol.error), { gone, noRow, colGone, readNoCol })
+      G.__C.mem = noCol
+      const writeNoCol = await as4(fresh(SA), () => recordDoor.setPlatformLegalRecordAction({ change: { noticeEmail: "legal@platform.example" }, readAt: null }))
+      const getNoCol = await as4(fresh(SA), () => recordDoor.getPlatformLegalRecordAction())
+      check(`${ABSENT_RECORD_WRITE}: with no legal_record column the change is refused in words naming the column, nothing is written or recorded, and the contracts page shows the same refusal`,
+        writeNoCol?.ok === false && /column "legal_record"/.test(writeNoCol.error) && /Nothing was changed/.test(writeNoCol.error) && evid(noCol, "platform_legal_record.change").length === 0 && getNoCol?.ok === false && /legal_record/.test(getNoCol.error), { writeNoCol, getNoCol })
+      G.__C.mem = m
+      const fpNoCol = world(FL, { missingColumns: { platform_contract_templates: ["platform_values_sha256"] } })
+      const fpRead = await quiet4(() => agreement.readApprovedPlatformFingerprint(fpNoCol, TPL))
+      const signNoFp = agreement.buildAcceptanceRow({ ...signBase, template: { ...signBase.template, platform_values_sha256: fpRead }, fieldValues: { ...(await agreement.loadPlatformLegalFieldValues(m)), ...eff } })
+      const signDoor = stripComments(raw("app/actions/admin/subscription-agreement.ts"))
+      check(`${ABSENT_FP_READ}: with no platform_values_sha256 column the approval's fingerprint reads as none recorded, so the tenant's signature is refused in words and nothing is signed (the sign door and the view both read it)`,
+        fpRead === null && signNoFp.ok === false && /does not record the platform company's values/.test(signNoFp.error)
+        && /platform_values_sha256: await readApprovedPlatformFingerprint\(supabase, active\.id\)/.test(signDoor) && /approvedPlatformValuesRefusal\(tpl\.body_text, "subscription_agreement", await readApprovedPlatformFingerprint\(supabase, tplId\), values\.values\)/.test(signDoor), { fpRead, signNoFp })
+      const apprNoCol = await quiet4(() => agreement.approveSubscriptionTemplate(fpNoCol, { templateId: TPL, actorUserId: SA.id, note: "Approved by the owner (fixture), 2027-01-01" }))
+      check(`${ABSENT_FP_WRITE}: with no platform_values_sha256 column the approval is refused in words naming the column, and the version stays unapproved (never approved without its fingerprint)`,
+        apprNoCol?.ok === false && /column "platform_values_sha256"/.test(apprNoCol.error) && /Nothing was approved/.test(apprNoCol.error) && fpNoCol.tables.platform_contract_templates[0].approval_status === "draft", apprNoCol)
+
+      // (5) P2.5: the entity type and state and the notice email have a store, and are filled from it — fail closed while blank
+      const fullVals = await agreement.loadPlatformLegalFieldValues(world(FL)), blankVals = await agreement.loadPlatformLegalFieldValues(world({ ...FL, entityTypeAndState: null, noticeEmail: null }))
+      check("R4 (P2.5) PLATFORM_ENTITY_TYPE_AND_STATE and PLATFORM_NOTICE_EMAIL are filled from the legal record, naming it; with either blank, neither is guessed",
+        fullVals.PLATFORM_ENTITY_TYPE_AND_STATE?.value === FL.entityTypeAndState && fullVals.PLATFORM_ENTITY_TYPE_AND_STATE?.sourceField === "platform_settings.legal_record.entityTypeAndState"
+        && fullVals.PLATFORM_NOTICE_EMAIL?.sourceField === "platform_settings.legal_record.noticeEmail" && !blankVals.PLATFORM_ENTITY_TYPE_AND_STATE && !blankVals.PLATFORM_NOTICE_EMAIL, { fullVals, blankVals })
+      const nr = legalRec.nextPlatformLegalRecord
+      const empty7 = Object.fromEntries(legalRec.PLATFORM_LEGAL_RECORD_KEYS.map((k: string) => [k, null]))
+      check("R4 (P2.5) the record refuses an entity type that starts with an article (the text reads \"a [[PLATFORM_ENTITY_TYPE_AND_STATE]]\"), a state that is not one of the fifty or the District of Columbia, and an address that is not one mailbox",
+        nr(empty7, { entityTypeAndState: "a Florida limited liability company" }).ok === false && nr(empty7, { stateOfOrganization: "Puerto Rico" }).ok === false && nr(empty7, { noticeEmail: "two@a.example, b@c.example" }).ok === false
+        && nr(empty7, { stateOfOrganization: "District of Columbia", entityTypeAndState: "Delaware corporation", noticeEmail: "Legal@Platform.Example" }).ok === true)
+
+      // (6) P2.4: re-signing is keyed on the signature chain, never the name — A → B → A is signed three times; a second click once
+      const sql1611 = stripComments(raw("supabase/migrations/m1611-a-subscription-agreement-is-signed-again-under-a-new-legal-name.sql"))
+      const idx = /create unique index if not exists (\w+)\s+on public\.tenant_contract_signatures \(brokerage_id, template_id, \(coalesce\(signature ->> '(\w+)', ''\)\)\)/.exec(sql1611)
+      const chainKey = idx ? ["brokerage_id", "template_id", `signature->>${idx[2]}`] : null
+      check("R4 (P2.4) m1611 keys one signature after each earlier one (brokerage, template, the signature it follows) — not the signed name", !!idx && idx[2] === "supersedes_signature_id" && !/legal_entity/.test(sql1611.split("create unique index")[1] ?? "legal_entity"), idx?.[0])
+      const nowVals = { ...(await agreement.loadPlatformLegalFieldValues(m)), ...eff }
+      const signAs = (name: string, follows: string | null) => agreement.buildAcceptanceRow({ ...signBase, template: { ...m.tables.platform_contract_templates[0] }, legalEntity: { name }, supersedesSignatureId: follows, fieldValues: nowVals })
+      const chain = async (key: string[]) => {
+        const db = memSupabase({ tenant_contract_signatures: [] }, { uuidIds: true, unique: { tenant_contract_signatures: [key] } } as any)
+        const ins = async (name: string, follows: string | null) => { const b: any = await signAs(name, follows); if (!b.ok) return { error: { message: b.error } } as any; return db.from("tenant_contract_signatures").insert({ brokerage_id: "b-r4", template_id: TPL, signed_by: "u1", ...b.row }).select("id").single() }
+        const a1 = await ins("Alpha Realty LLC", null), b1x = await ins("Beta Realty LLC", a1.data?.id ?? null), a2 = await ins("Alpha Realty LLC", b1x.data?.id ?? null), dup = await ins("Alpha Realty LLC", b1x.data?.id ?? null)
+        return { rows: db.tables.tenant_contract_signatures.length, a1: a1.error?.code ?? "ok", b1: b1x.error?.code ?? "ok", a2: a2.error?.code ?? "ok", dup: dup.error?.code ?? "ok", follows: db.tables.tenant_contract_signatures.map((r: any) => r.signature?.supersedes_signature_id ?? null) }
+      }
+      const onChain = chainKey ? await chain(chainKey) : null
+      check("R4 (P2.4) A → B → A: under m1611's key all three signatures are kept, each naming the one it follows, and a second click of the last re-acceptance is refused (23505) — one recorded",
+        !!onChain && onChain.rows === 3 && onChain.a1 === "ok" && onChain.b1 === "ok" && onChain.a2 === "ok" && onChain.dup === "23505" && onChain.follows[0] === null && onChain.follows[1] !== null && onChain.follows[2] !== onChain.follows[1], onChain)
+      const onName = await chain(["brokerage_id", "template_id", "signatory->legal_entity->>name"])
+      check("R4 (P2.4) CONTROL keyed on the signed name (the first draft of m1611) the name changed back is refused — the defect the chain key removes", onName.a2 === "23505" && onName.rows === 2, onName)
+      const doorChain = (d: string) => /\.order\("signed_at", \{ ascending: false \}\)\s*\.limit\(1\)/.test(d) && /supersedesSignatureId: existing\?\.id \?\? null/.test(d) && /if \(insErr\?\.code === "23505"\)/.test(d)
+      check("R4 (P2.4) the sign door names the brokerage's LATEST signature as the one this follows, and answers a refused duplicate with the one recorded (never a loop, never shown as signed otherwise)",
+        doorChain(signDoor) && /Another signature of this agreement was recorded at the same moment/.test(signDoor))
+      check("R4 (P2.4) CONTROL the finder sees a door that names no earlier signature", !doorChain(signDoor.replace("supersedesSignatureId: existing?.id ?? null", "supersedesSignatureId: null")))
+      // The banner: the accept button only for the person's own documents; the agreement's signature only for a commerce admin.
+      const banner = stripComments(raw("app/components/layout/tos-reacceptance-banner.tsx"))
+      const bannerSplit = (b: string) => { const acceptAt = b.indexOf("onClick={accept}"), personalAt = b.indexOf("{personalAcceptance && ("), agreementAt = b.indexOf("{agreement && (")
+        return personalAt >= 0 && acceptAt > personalAt && agreementAt > acceptAt && (b.match(/onClick=\{accept\}/g) ?? []).length === 1 && /\{agreement\.canSign && \(\s*<a href=\{agreement\.href\}/.test(b)
+          && /if \(!r\.ok\) \{ setError\(r\.error \?\? '[^']+'\); return \}/.test(b) }
+      check("R4 (P2.4) the banner offers its accept button only for the person's own documents, the agreement's signature (a link to Billing) only where the seat may sign, and a refused accept keeps its error shown and does not re-read or retry",
+        bannerSplit(banner))
+      check("R4 (P2.4) CONTROL the finder sees a button outside the personal block, and an accept that re-reads after a refusal",
+        !bannerSplit(banner.replace("{personalAcceptance && (", "{true && (").replace("{agreement && (", "{agreement && (<button onClick={accept} />) && (")) && !bannerSplit(banner.replace(/if \(!r\.ok\) \{ setError\(r\.error \?\? '([^']+)'\); return \}/, "setError(r.ok ? null : '$1')")))
+      G.__C.mem = prevMem
+    } else check("R4 the brand door, the legal record's door, the record reader and the approval door load", false)
   }
 
   // ── O3 earlier versions: exactly the recorded ones, verified, never the current one; the page's production rule ───────────

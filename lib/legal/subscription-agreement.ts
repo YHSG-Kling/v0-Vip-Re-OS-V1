@@ -302,7 +302,8 @@ export function approvedPlatformValuesRefusal(text: string, documentKey: string 
 export async function readApprovedPlatformFingerprint(client: Client, templateId: string): Promise<string | null> {
   try {
     const { data, error } = await client.from("platform_contract_templates").select("platform_values_sha256").eq("id", templateId).maybeSingle()
-    if (error) return null
+    // Read and said, never swallowed: the version then binds no one, and the reason is in the server log (m1612 adds the column).
+    if (error) { console.warn(`[legal] the approval's platform fingerprint could not be read (template ${templateId}): ${error.message}`); return null }
     const v = (data as { platform_values_sha256?: unknown } | null)?.platform_values_sha256
     return typeof v === "string" ? v : null
   } catch { return null }
@@ -501,6 +502,10 @@ export interface AcceptanceRowInput {
   /** Legal r3b: the values that fill the agreement's run-time fields — the session tenant's record and the platform operator's
    *  (subscriberLegalFieldValues, loadPlatformLegalFieldValues). The fill is done HERE, deterministically, never trusted from a screen. */
   fieldValues?: Readonly<Record<string, LegalFieldValue | null | undefined>> | null
+  /** Legal r4 (P2.4): the brokerage's latest signature of this template, which this one follows (null for the first). Kept on the
+   *  row as signature.supersedes_signature_id: m1611 allows ONE signature after each earlier one, so a name changed A → B → A is
+   *  signed again each time (a new link in the chain) and two clicks of the same re-acceptance record one. */
+  supersedesSignatureId?: string | null
 }
 
 /**
@@ -541,6 +546,7 @@ export function buildAcceptanceRow(input: AcceptanceRowInput): { ok: true; row: 
       accepted_document_path: t.body_text?.trim() ? null : t.body_storage_path ?? null,
       signed_name: signedName,
       signature: { method: input.method ?? ACCEPTANCE_METHOD, typed_name: signedName, typed_title: title, signed_at: at, content_sha256: contentSha, version_label: t.version_label ?? null, template_version: t.version,
+        supersedes_signature_id: input.supersedesSignatureId ?? null,
         // The exact filled text's fingerprint, and each value with the record it came from (who, what, from where). content_sha256
         // stays the version's own fingerprint — what the approval matched — so the version is still found by it.
         ...(fill ? { filled: { text_sha256: fill.sha256, fields: fill.fields } } : {}) },
@@ -731,7 +737,7 @@ export async function approveSubscriptionTemplate(svc: Client, input: { template
   const { data: up, error: upErr } = await svc.from("platform_contract_templates")
     .update({ approval_status: "approved", approved_at: new Date().toISOString(), approved_by: input.actorUserId, approval_note: note.slice(0, 500), platform_values_sha256: platformValuesFingerprint(bodyText, docKey, platform), updated_at: new Date().toISOString() })
     .eq("id", input.templateId).select("id")
-  if (upErr) return { ok: false, error: upErr.message }
+  if (upErr) return { ok: false, error: `The approval was not recorded: ${upErr.message}. Nothing was approved.` }
   if ((up ?? []).length !== 1) return { ok: false, error: "Template not found" }
   return { ok: true }
 }

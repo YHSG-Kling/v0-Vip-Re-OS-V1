@@ -356,6 +356,8 @@ export async function signSubscriptionAgreementAction(input: {
     method: "in_app_click_to_sign",
     now: signedAt,
     fieldValues: values.values,
+    // Legal r4 (P2.4): this signature follows the latest one (the chain m1611 keys on), never a name string.
+    supersedesSignatureId: existing?.id ?? null,
   })
   if (!built.ok) return { ok: false, error: built.error }
 
@@ -371,6 +373,15 @@ export async function signSubscriptionAgreementAction(input: {
     })
     .select("id")
     .single()
+  // Legal r4 (P2.4): a signature already follows the same earlier one (a second click, another tab) — m1611 refuses this one.
+  // The one recorded stands when it bound the name the record holds now; anything else is said, never shown as signed.
+  if (insErr?.code === "23505") {
+    const { data: latest, error: latestErr } = await supabase.from("tenant_contract_signatures").select("id, signatory")
+      .eq("brokerage_id", caller.brokerage_id).eq("template_id", input.templateId).order("signed_at", { ascending: false }).limit(1)
+    const won = ((latest ?? []) as Array<{ id: string; signatory: Record<string, unknown> | null }>)[0] ?? null
+    if (!latestErr && won && !signedLegalNameChanged(won.signatory, values.legalName)) return { ok: true, signatureId: won.id }
+    return { ok: false, error: "Another signature of this agreement was recorded at the same moment, so this one was not — reload the page to see which one stands." }
+  }
   if (insErr) return { ok: false, error: `Signature was not recorded: ${insErr.message}` }
   if (!inserted) return { ok: false, error: "Signature was not recorded — you may not have permission to sign for this brokerage" }
 
