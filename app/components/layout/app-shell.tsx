@@ -283,7 +283,7 @@ export function AppShell({ children }: AppShellProps) {
           {/* From lg, main keeps a gutter as wide as the floating AI button (52px at --launcher-right) so the button covers no row,
               card action or sticky bar at any scroll position. Below lg it floats, and the clearance block below scrolls the page's
               end clear of it. */}
-          <main id="main-content" tabIndex={-1} className={`flex-1 overflow-auto pb-20 lg:pb-0 bg-canvas focus:outline-none ${showAIAssistant ? "lg:pr-14" : ""}`}>
+          <main id="main-content" tabIndex={-1} className={`flex-1 overflow-auto pb-20 lg:pb-0 bg-canvas focus:outline-none ${showAIAssistant ? "lg:pr-[var(--launcher-gutter)]" : ""}`}>
             {/* The footer and the launcher clearance sit INSIDE this wrapper, after the page (wave 159 round QZ, lane QU0). The
                 wrapper is exactly main's height (h-full — pages that fill the screen size themselves against it), so a page
                 taller than the screen overflows it; siblings AFTER the wrapper were laid out at main's height, i.e. in the

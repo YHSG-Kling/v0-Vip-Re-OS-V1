@@ -939,28 +939,6 @@ export async function submitOfferToCompliance(
   // `deriveOfferStateFromActivities`' history and by the counter-round cap in
   // respond-to-counter.ts.
   //
-  // activities.agent_id FKs agents(id); use agent_user_id for users(id).
-  const { data: acceptedEvent, error: acceptedEventError } = await supabase.from("activities").insert({
-    brokerage_id:   offer.brokerage_id,
-    agent_user_id:  userId,
-    agent_id:       offer.agent_id,
-    contact_id:     offer.contact_id,
-    entity_type:    "offer",
-    entity_id:      offerId,
-    activity_type:  OFFER_EVENT.ACCEPTED,
-    title:          "Offer accepted — under contract",
-    description:    `Offer ${offerId} is fully executed; transitioning to UNDER_CONTRACT.`,
-    notes:          JSON.stringify({ offer_id: offerId, previous_state: "PENDING", new_state: "ACCEPTED", source: "agent_submit_to_compliance" }),
-    metadata:       { offer_id: offerId, source: "agent_submit_to_compliance", accepted_at: now },
-    status:         "completed",
-  }).select("id").single()
-  if (acceptedEventError) {
-    // FAILS CLOSED for the same reason as the gate above: creating the
-    // transaction while the lifecycle still derives PENDING would leave the
-    // offer permanently mid-flight (the expiry sweep keys on PENDING).
-    return { success: false, error: `Acceptance lifecycle event could not be recorded (${acceptedEventError.message}) — the transaction was NOT created. Retry the submit.` }
-  }
-
   // 4. Create the transaction — same canonical creator the legacy chain
   //    used. Seeds milestones + deadlines, populates participants (buyer,
   //    buyer_agent, seller, seller_agent — never lender/title/inspector).
@@ -990,6 +968,24 @@ export async function submitOfferToCompliance(
     if (!result?.success || !result.transactionId) {
       return { success: false, error: "Transaction creation failed in offer-bridge" }
     }
+
+    // WRITTEN ONLY NOW: the creator's gate has passed and the deal exists, so "accepted — under contract" is true.
+    // activities.agent_id FKs agents(id); use agent_user_id for users(id).
+    const { error: acceptedEventError } = await supabase.from("activities").insert({
+      brokerage_id:   offer.brokerage_id,
+      agent_user_id:  userId,
+      agent_id:       offer.agent_id,
+      contact_id:     offer.contact_id,
+      entity_type:    "offer",
+      entity_id:      offerId,
+      activity_type:  OFFER_EVENT.ACCEPTED,
+      title:          "Offer accepted — under contract",
+      description:    `Offer ${offerId} is fully executed; transitioning to UNDER_CONTRACT.`,
+      notes:          JSON.stringify({ offer_id: offerId, previous_state: "PENDING", new_state: "ACCEPTED", source: "agent_submit_to_compliance" }),
+      metadata:       { offer_id: offerId, source: "agent_submit_to_compliance", accepted_at: now },
+      status:         "completed",
+    })
+    if (acceptedEventError) console.error(`[submit-to-compliance] offer ${offerId}: transaction ${result.transactionId} was created but its accepted event was not written: ${acceptedEventError.message}`)
 
     // FREEZE THE EXECUTED TERMS (wave 143, lane 143A — contract precedence): the original and every executed counter of this
     // offer's chain go to the immutable record, read back through governingContractTerms. Logged, never fatal.
@@ -1025,10 +1021,10 @@ export async function submitOfferToCompliance(
     // THE LISTING'S MOVE IS REPORTED, NOT ASSUMED (wave 159 QZ, lane YD): the bridge read and counted it; the caller sees it.
     return { success: true, transaction_id: result.transactionId, listing_move: "listingMove" in result ? result.listingMove : undefined }
   } catch (err: any) {
-    // Lost the listing to an offer signed at the same moment (m1609): the row just written as accepted becomes the backup row.
+    // Lost the listing to an offer signed at the same moment (m1609): no accepted row was written; the backup row is.
     if (typeof err?.backupPosition === "number") {
-      const { data: changed, error: changeError } = await supabase.from("activities").update(backupEvent(err.backupPosition)).eq("id", (acceptedEvent as { id?: string } | null)?.id ?? "").eq("brokerage_id", offer.brokerage_id as string).select("id")
-      if (changeError || (changed ?? []).length === 0) console.error(`[submit-to-compliance] offer ${offerId}: held as backup, but its accepted activity was not rewritten: ${changeError?.message ?? "no row"}`)
+      const { error: heldError } = await supabase.from("activities").insert({ brokerage_id: offer.brokerage_id, agent_user_id: userId, agent_id: offer.agent_id, contact_id: offer.contact_id, entity_type: "offer", entity_id: offerId, status: "completed", ...backupEvent(err.backupPosition) })
+      if (heldError) console.error(`[submit-to-compliance] offer ${offerId}: held as backup, but its activity was not written: ${heldError.message}`)
       return { success: true, backup_position: err.backupPosition }
     }
     return { success: false, error: err?.message ?? "Transaction creation threw" }

@@ -333,6 +333,9 @@ body:has([data-slot="drawer-overlay"]) [data-floating-launcher] {
 :root {
   --launcher-base: 1.5rem;
   --launcher-right: 1.5rem;
+  --launcher-size: 52px;
+  /* what main leaves free beside the floating AI button from lg: its offset, its width and a margin */
+  --launcher-gutter: calc(var(--launcher-right) + var(--launcher-size) + 0.5rem);
 }
 @media (width < 64rem) {
   :root {
