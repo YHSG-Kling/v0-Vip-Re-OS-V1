@@ -1,0 +1,30 @@
+0 tenant-paid-lead-spend  RESULT: 33 passed, 0 failed
+0 lead-intake-pipeline  RESULT: 97 passed, 0 failed
+0 speed-to-lead  RESULT: 88 passed, 0 failed
+0 orphan-exports 
+0 check-vocabulary  RESULT: 80 passed, 0 failed
+0 schema-drift  RESULT: 173 passed, 0 failed
+0 swallowed-refusal-census  RESULT: 20 passed, 0 failed
+0 doc-kernel  RESULT: 267 passed, 0 failed
+0 action-ledger  RESULT: 259 passed, 0 failed
+0 server-only-boundary SERVER-ONLY BOUNDARY — 6 passed, 0 failed
+0 client-server-only 
+0 lib-use-server-census LIB "use server" CENSUS — 15 passed, 0 failed
+0 comment-strip-discipline 
+0 lead-visibility-roster  RESULT: 131 passed, 0 failed
+0 intent-driven-followup  RESULT: 323 passed, 0 failed
+0 lead-pipeline  RESULT: 152 passed, 0 failed
+0 assignment-method  RESULT: 109 passed, 0 failed
+0 consented-intake RESULT: 87 passed, 0 failed
+0 notification-fanout  RESULT: 31 passed, 0 failed
+0 writerless-reads 
+1 os-coverage-ledger RESULT: 187 passed, 2 failed
+  ✓ POSITIVE CONTROL: a planted CRON_REGISTRY row with no owner and no route is a `missing` row and FAILS the guard
+  ✓ POSITIVE CONTROL: the planted unledgered server action FAILS the guard (not frozen)
+  ✗ docs/architecture/OS-ARBITRATION-COVERAGE.md is the rendering of the code (line anchors excluded; the JSON twin is an on-demand artifact, not checked in) — stale — re-run with --write
+  ✗ docs/architecture/os-arbitration-gap-groups.json is the rendering of the code (line anchors excluded) — stale — re-run with --write
+FAILURES:
+1 wave159-za failed: RA01 POSITIVE · all 314 sampled call sites still exist and carry their symbol IN CODE (comments stripped, strings blanked)
+  ✗ RA01 POSITIVE · all 314 sampled call sites still exist and carry their symbol IN CODE (comments stripped, strings blanked)
+WAVE159_ZA_FAIL
+DONE

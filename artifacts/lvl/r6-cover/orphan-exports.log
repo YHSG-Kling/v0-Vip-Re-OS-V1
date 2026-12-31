@@ -1,0 +1,4 @@
+
+> vip-smart-real-estate-os@0.0.0 test:orphan-exports
+> tsx scripts/orphan-export-guard.ts
+
