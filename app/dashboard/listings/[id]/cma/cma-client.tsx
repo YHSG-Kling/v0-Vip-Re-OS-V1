@@ -104,7 +104,7 @@ export function CMAClient({ listing, cmaData, netSheetData, pricingData }: Props
       </div>
 
       {/* MANDATORY disclaimer — sticky footer, non-dismissable */}
-      <div className="sticky bottom-0 z-40 bg-amber-50 border-t border-amber-300 px-6 py-2.5">
+      <div className="sticky bottom-0 z-40 bg-amber-50 border-t border-amber-300 px-6 py-2.5 max-lg:pr-20">
         <p className="text-xs text-amber-800 font-medium leading-snug max-w-4xl">
           <span className="font-bold">IMPORTANT: </span>
           {CMA_DISCLAIMER}

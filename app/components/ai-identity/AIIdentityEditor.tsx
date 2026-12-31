@@ -1060,7 +1060,7 @@ export function AIIdentityEditor({
       )}
 
       {/* ── Save bar ─────────────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between rounded-lg border bg-card px-5 py-3 sticky bottom-4 shadow-lg">
+      <div className="flex items-center justify-between rounded-lg border bg-card px-5 py-3 sticky bottom-4 shadow-lg max-lg:mr-16">
         <div className="text-sm text-muted-foreground">
           {saveStatus === "saved" && (
             <span className="flex items-center gap-1.5 text-green-700">

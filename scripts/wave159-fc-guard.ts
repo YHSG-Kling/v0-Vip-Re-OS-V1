@@ -303,13 +303,19 @@ async function main() {
   check("D POSITIVE every launcher the shell mounts reads the dock: the assistant (slot 1, the dock's variables, where it floats), the setup assistant's open panel (slot 1; its trigger is in flow, in no slot) — the voice mic floats nowhere (no launcher slot, no fixed position) — and none keeps a hard-coded corner",
     /bottom:\s*"var\(--launcher-base, 24px\)"/.test(ai) && /right:\s*"var\(--launcher-right, 24px\)"/.test(ai) && !/\blauncher-slot-\d\b/.test(mic) && !/\bfixed\b/.test(mic) && /\blauncher-slot-1\b/.test(setup) && !/\blauncher-slot-[23]\b/.test(setup)
     && ![ai, mic, setup].some((c) => CORNER.test(c)))
-  const WIDE_CLEAR = (s: string, a: string, m: string, hd: string) => /launcher="header"/.test(s) && /launcher === "floating"/.test(a)
-    && !/<FloatingVoiceFAB\b/.test(s) && !/\b(?:fixed|launcher-slot-\d|hidden lg:inline-flex)\b/.test(m) && /\binline-flex\b/.test(m) && /\{voiceLauncher && <FloatingVoiceFAB \/>\}/.test(hd)
-  check("D NEGATIVE POSITIVE CONTROL: the finder refuses the pass-1 shell (the assistant mounted with no launcher choice, the mic floating at every width) AND the lane-FC shell (the mic floating below lg, mounted by the shell, the header's hidden below lg)",
-    !WIDE_CLEAR("<PageContextAssistant role={primaryRole} userId={id} />", 'launcher === "floating"', "launcher-slot-2 z-40 flex", '{voiceLauncher && <FloatingVoiceFAB />}')
-    && !WIDE_CLEAR('launcher="header" {showAIAssistant && <FloatingVoiceFAB />}', 'launcher === "floating"', 'hidden lg:inline-flex h-10 … launcher-slot-1 z-40 flex lg:hidden', '{voiceLauncher && <FloatingVoiceFAB placement="header" />}'))
-  check("D POSITIVE (round-QZ screen loop) nothing of the shell floats over a page: the shell mounts the assistant with launcher=\"header\" (its own launcher renders only for \"floating\" — the portals) and no floating mic; the header carries the mic at every width",
-    WIDE_CLEAR(shell, ai, mic, hdr), { shellMountsMic: /<FloatingVoiceFAB\b/.test(shell) })
+  // RULE MOVED BY THE OWNER (2026-12-31): "i noticed on screenshots that the ai on bottom right isn't in there. before all of
+  // this, screenshots looked good". The old rule here ("nothing floats over a wide screen", 46f0547c6) was never his ruling.
+  const FLOATS = (s: string, a: string) => /<PageContextAssistant\b[\s\S]*?launcher="floating"/.test(s) && !/launcher="header"/.test(s) && /launcher === "floating"/.test(a)
+    && !/\blg:hidden\b[^>]*data-floating-launcher|data-floating-launcher[^>]*\blg:hidden\b/.test(a)
+  const CLEARS = (s: string) => /data-launcher-clearance="" className="h-\[calc\(var\(--launcher-base\)_\+_4rem\)\] lg:h-20"/.test(s) && /showAIAssistant \? "lg:pr-14"/.test(s)
+  check("D NEGATIVE POSITIVE CONTROL: the finder refuses the 46f0547c6 shell (launcher=\"header\") and a shell with no gutter for the button",
+    !FLOATS('<PageContextAssistant role={r} userId={id} launcher="header" />', 'launcher === "floating"') && !CLEARS('<div data-launcher-clearance="" className="h-[calc(var(--launcher-base)_+_4rem)] lg:h-20" />'))
+  check("D POSITIVE the dashboard shell mounts the floating AI button at every width, with the page-end clearance and the lg gutter that keeps it off page controls",
+    FLOATS(shell, ai) && CLEARS(shell) && !/<FloatingVoiceFAB\b/.test(shell) && /\{voiceLauncher && <FloatingVoiceFAB \/>\}/.test(hdr))
+  check("D NEGATIVE the portals are unaffected: their layout mounts no shell assistant and keeps its own launcher and clearance",
+    ((p) => !/launcher="header"|PageContextAssistant/.test(p) && /PortalChatLauncher/.test(p) && /data-launcher-clearance=""/.test(p))(code("app/portal/[contactId]/layout.tsx")))
+  const voice = code("app/components/features/agent-assistant/voice-assistant-overlay.tsx")
+  check("D POSITIVE the open voice panel sits above the AI button, never on it or on the bottom nav", /bottom-\[calc\(var\(--launcher-base\)_\+_4rem\)\]/.test(voice) && !/fixed bottom-4 right-4/.test(voice))
   // Round-QZ screen loop (QZ01): the public tenant website was captured landing on /login at every width. The proxy let it
   // through ('open'); the CLIENT shell kept its own seven-entry bypass list and pushed every signed-out visitor it did not
   // name to /login — the home-value funnel, the listing landing, the forms, the video landing, the unsubscribe page too.
