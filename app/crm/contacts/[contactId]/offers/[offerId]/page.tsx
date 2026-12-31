@@ -5,7 +5,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { loadOfferWorkspace }  from "@/lib/kernel/offers"
 import { OfferWorkspace }      from "@/app/components/features/offers/offer-workspace"
 import { OfferActionsBar, BackupOffersPanel, SendToSpouseButton } from "./offer-actions-bar"
-import { partySigners, missingSigners } from "@/lib/compliance/signature-completeness"
+import { partySigners, missingSigners, PROPERTY_STATE_UNKNOWN, spouseJoinderTerm } from "@/lib/compliance/signature-completeness"
 import { SpouseJoinderAttest } from "@/app/components/form-wizard/spouse-joinder-attest"
 import { CounterOfferHistory } from "@/app/components/features/offers/counteroffer-history"
 import { executedContractLabel, offerRowToActionsState } from "@/lib/transactions/transaction-creation-gate"
@@ -239,11 +239,11 @@ async function signatureHold(offerId: string, brokerageId: string) {
   const db = await createClient()
   const [seller, buyer] = await Promise.all((["seller", "buyer"] as const).map((side) => partySigners(db, { brokerageId, offerId, side })))
   if (!seller.ok || !buyer.ok) return "unread" as const
-  // the transaction gate holds counters on their signers, so this says "not a contract" only where that is true
-  if (!seller.isCounter) return null
+  // the transaction gate holds counters on their signers and every accepted offer on the seller's spouse: say only what it holds
+  if (!seller.isCounter && !seller.hold && !seller.joinder) return null
   const people = [seller, buyer].flatMap((party, i) => {
     const side = i === 0 ? "Seller" : "Buyer"
-    const owed = new Set(missingSigners(party.required, party.signed))
+    const owed = new Set(missingSigners(party.isCounter ? party.required : party.joinder?.spouse ? [party.joinder.spouse] : [], party.signed))
     return party.required.map((name) => ({ name, side: name === seller.joinder?.spouse ? "Spouse" : side, signed: !owed.has(name) }))
   })
   const owed = people.filter((p) => !p.signed)
@@ -254,20 +254,28 @@ async function signatureHold(offerId: string, brokerageId: string) {
   const dower = join?.trigger === "dower"
   const spouseUnnamed = seller.hold && !join?.spouse ? seller.required[0] ?? "the seller" : null
   const spouseOwed = !!join?.spouse && owed.some((p) => p.name === join.spouse)
-  const blocker = unsure ? "the seller's marital status" : spouseUnnamed || spouseOwed ? (dower ? "the spouse's dower release" : "the spouse's signature") : `${owed.map((p) => p.name).join(" and ")} to sign`
+  const stateUnknown = seller.hold === PROPERTY_STATE_UNKNOWN
+  const term = spouseJoinderTerm(join?.state ?? null)
+  // the paper the spouse is sent: the signed contract(s) filed on this offer, named, never "the latest upload"
+  const { data: filed, error: filedError } = spouseOwed ? await db.from("documents").select("id, metadata, signature_completeness").eq("brokerage_id", brokerageId).filter("metadata->>linked_offer_id", "eq", offerId) : { data: [], error: null }
+  if (filedError) return "unread" as const
+  const papers = ((filed ?? []) as Array<{ id: string; metadata?: { file_name?: string; spouse_joinder?: boolean } | null; signature_completeness?: { signatures?: Array<{ signer_role?: string; signed?: boolean }> } | null }>)
+    .filter((d) => !d.metadata?.spouse_joinder && (d.signature_completeness?.signatures ?? []).some((b) => b.signed === true && /seller/i.test(String(b.signer_role ?? ""))))
+    .map((d) => ({ id: d.id, name: d.metadata?.file_name ?? "Signed contract" }))
+  const blocker = stateUnknown ? "the property state (property state unknown)" : unsure ? "the seller's marital status" : spouseUnnamed || spouseOwed ? (dower ? `the spouse's ${term.what.replace(/^the /, "")}` : "the spouse's signature") : `${owed.map((p) => p.name).join(" and ")} to sign`
   const next: Array<[string, string]> = [
-    ["You", unsure ? "Ask the seller whether they are married and record the answer below" : spouseUnnamed ? "Record the spouse's name and email below, then send them the contract" : spouseOwed ? `Send ${join!.spouse} ${dower ? "the dower release" : "the contract"} to sign` : `Send the signature request again to ${owed.map((p) => p.name).join(" and ")}`],
+    ["You", stateUnknown ? "Record the property's state on the listing" : unsure ? "Ask the seller whether they are married and record the answer below" : spouseUnnamed ? "Record the spouse's name and email below, then send them the contract" : spouseOwed ? `Send ${join!.spouse} ${dower ? term.what : "the contract"} to sign` : `Send the signature request again to ${owed.map((p) => p.name).join(" and ")}`],
     ["Seller", unsure ? "Say whether they are married" : spouseUnnamed ? "Give you the spouse's name and email" : "Nothing until the missing signature is in"],
-    ...(spouseOwed ? [["Spouse", dower ? "Sign the release of dower" : "Sign the contract"] as [string, string]] : []),
+    ...(spouseOwed ? [["Spouse", dower ? `Sign ${term.what}` : "Sign the contract"] as [string, string]] : []),
     ["Buyer", owed.some((p) => p.side === "Buyer") ? "Sign the contract" : "Wait: the contract is not formed yet"],
   ]
   const law = join?.citation ? `${join.state} ${dower ? "dower" : join.trigger === "homestead" ? "homestead" : "community property"} rule, ${join.citation}${join.verified ? "" : " (not yet confirmed by counsel)"}` : null
-  return { people, seller, join, unsure, spouseUnnamed, spouseOwed, dower, blocker, next, law }
+  return { people, seller, join, unsure, spouseUnnamed, spouseOwed, dower, term, papers, blocker, next, law }
 }
 
 function SignatureHold({ hold, offerId, listingId }: { hold: NonNullable<Awaited<ReturnType<typeof signatureHold>>>; offerId: string; listingId: string | null }) {
   if (hold === "unread") return <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm">Who still has to sign could not be read, so do not treat this offer as fully signed. Reload the page.</p>
-  const { people, seller, join, unsure, spouseUnnamed, spouseOwed, dower, blocker, next, law } = hold
+  const { people, seller, join, unsure, spouseUnnamed, spouseOwed, dower, term, papers, blocker, next, law } = hold
   return (
     <section aria-label="Held for a signature" data-signature-hold="" className="rounded-lg border-2 border-red-300 overflow-hidden">
       <div className="bg-red-50 px-3 py-2.5 text-red-900">
@@ -294,7 +302,9 @@ function SignatureHold({ hold, offerId, listingId }: { hold: NonNullable<Awaited
         {next.map(([who, what]) => <div key={who} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-2 px-3 py-2 text-sm"><dt className="font-semibold">{who}</dt><dd>{what}</dd></div>)}
       </dl>
       {listingId && join && !join.spouse && <div className="border-t border-border p-3 pb-0"><SpouseJoinderAttest listingId={listingId} stateCode={join.state} /></div>}
-      {spouseOwed && join?.spouse && join.spouseEmail && <div className="border-t border-border p-3 pb-0"><SendToSpouseButton offerId={offerId} name={join.spouse} email={join.spouseEmail} what={dower ? "the dower release" : "the contract"} /></div>}
+      {spouseOwed && join?.spouse && join.spouseEmail && <div className="border-t border-border p-3 pb-0 space-y-2">{papers.length
+        ? papers.map((d) => <SendToSpouseButton key={d.id} offerId={offerId} documentId={d.id} name={join.spouse!} email={join.spouseEmail!} what={`${dower ? term.what : "the contract"}${papers.length > 1 ? ` (${d.name})` : ""}`} />)
+        : <p className="text-sm">Upload the signed contract to this offer. It is what {join.spouse} signs.</p>}</div>}
       {join?.note && <p className="px-3 pt-2 text-xs text-muted-foreground">{join.note}</p>}
       {listingId && <div className="border-t border-border p-3"><Link href={`/dashboard/listings/${listingId}`} className="flex min-h-11 items-center justify-center rounded-md border border-border px-4 text-sm font-medium">Open the listing</Link></div>}
     </section>
