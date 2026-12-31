@@ -133,7 +133,9 @@ function seed(): MemClient {
       { id: OFFER_OUT, brokerage_id: B, agent_id: AG, contact_id: BUYER, listing_id: null, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "accepted", property_address: "9 Elm Rd", transaction_id: null, created_at: "2026-10-02T00:00:00Z",
         metadata: { outside_listing_agent_email: LA_EMAIL, outside_listing_agent_name: "Lena Lister", outside_loop: { counterparty: { email: LA_EMAIL, verified_by: "mls_published" } } } },
     ],
-    transactions: [{ id: TXN, brokerage_id: B, agent_id: AG, offer_id: OFFER, buyer_contact_id: BUYER, seller_contact_id: SELLER, property_address: "12 Oak St", property_state: "TX", contract_date: "2026-10-01", contract_closing_date: "2026-12-01", stage: "under_contract" }],
+    // FIXTURE MOVED (wave 160 r9): a TX seller's deal names its listing, where the seller is recorded as not married
+    listings: [{ id: "ls-r9-spouse-fact", brokerage_id: B, seller_contact_id: SELLER, state: "TX", metadata: { spouse_joinder: { fact: "unmarried" } } }],
+    transactions: [{ id: TXN, brokerage_id: B, agent_id: AG, offer_id: OFFER, buyer_contact_id: BUYER, seller_contact_id: SELLER, listing_id: "ls-r9-spouse-fact", property_address: "12 Oak St", property_state: "TX", contract_date: "2026-10-01", contract_closing_date: "2026-12-01", stage: "under_contract" }],
     transaction_participants: [{ id: "tp-1", brokerage_id: B, transaction_id: TXN, role: "buyer_attorney", name: "Ada Attorney", email: "ada@lawfirm.example" }],
     contract_term_versions: [
       { id: "ctv-offer-1", brokerage_id: B, root_offer_id: OFFER, transaction_id: TXN, offer_id: OFFER, document_id: null, version_no: 1, source: "offer", status: "executed", terms: { purchase_price: 500000, closing_date: "2026-12-01" }, executed_at: "2026-10-01T12:00:00Z", recorded_by: U_AGENT, evidence: {}, created_at: "2026-10-01T12:00:00Z" },

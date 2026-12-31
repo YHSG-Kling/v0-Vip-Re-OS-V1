@@ -167,6 +167,9 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
     }
   }
 
+  // THE SPOUSE OF AN ACCEPTED OFFER'S SELLER (wave 160, pilot A): only the spouse is missing, so only the spouse is sent the signed paper.
+  const spouseOnly = signers.every((s) => s.role === "spouse")
+
   // A BUYER COUNTER GOES TO EVERY BUYER (wave 160, pilot A). The buyers it is sent to are recorded after the send.
   // people, not strings: "Aisha and Sam Morgan" typed into one signer box is two buyers
   const { partySigners, missingSigners, peopleNamed } = await import("@/lib/compliance/signature-completeness")
@@ -174,7 +177,7 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
   {
     const party = await partySigners(supabase, { brokerageId: offer.brokerage_id as string, offerId, side: "buyer" })
     if (!party.ok) return { success: false, error: `Who has to sign for the buyer could not be read (${party.reason}), so nothing was sent.` }
-    const missing = party.isCounter ? missingSigners(party.required, buyerNames) : []
+    const missing = party.isCounter && !spouseOnly ? missingSigners(party.required, buyerNames) : []
     if (missing.length) return { success: false, error: `This counter is still missing the buyer signer ${missing.join(", ")}. Add them before sending; nothing was sent.` }
   }
 
@@ -326,6 +329,16 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
   const propertyAddress = (offer.property_address as string | null) ?? "Real estate transaction"
   // The provider-window path (lane 89A) records the send that happened inside the transaction
   // provider's own window; every gate above (session tenant, readiness, NAR disclosure) still ran.
+  let spousePaper: Array<{ name: string; url: string }> = []
+  if (spouseOnly) {
+    const { data: paper, error: paperError } = await supabase.from("documents").select("storage_url").eq("brokerage_id", brokerageId).filter("metadata->>linked_offer_id", "eq", offerId).order("created_at", { ascending: false }).limit(1).maybeSingle()
+    if (paperError) return { success: false, error: `The signed contract could not be read (${paperError.message}), so nothing was sent.` }
+    const { signableDocumentUrl } = await import("@/lib/storage/signed-doc-url")
+    const { issueBucketObjectUrl } = await import("@/lib/storage/document-buckets")
+    const url = paper?.storage_url ? await signableDocumentUrl(supabase, paper.storage_url as string, issueBucketObjectUrl) : null
+    if (!url) return { success: false, error: "Upload the signed contract to this offer first. It is what the spouse signs.", blockerType: "missing_document" }
+    spousePaper = [{ name: "Signed contract", url }]
+  }
   const dispatch = params.providerWindow && packetDocs.length === 0
     ? describeProviderWindowSend({ provider: params.providerWindow.provider, envelopeId: params.providerWindow.envelopeId ?? null, propertyAddress })
     : await dispatchEsignPacket(supabase as any, {
@@ -340,7 +353,7 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
     existingEnvelopeId: offer.esign_provider && !getCatalogEntry(offer.esign_provider as string)?.portalSend ? (offer.provider_envelope_id as string | null) ?? null : null,
     signers:           signers.map((s) => ({ email: s.email, name: s.name, role: providerRole(s.role) })),
     signBy:            (offer as { response_deadline?: string | null }).response_deadline ?? null,
-    documents:         packetDocs,
+    documents:         spouseOnly ? spousePaper : packetDocs,
     tags:              params.tags,
     embeddedSend:      params.embeddedSend === true,
     returnUrl:         params.returnUrl,
@@ -376,6 +389,15 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
       blockerType: dispatch.needsReconnect ? "esign_reconnect_required" : "esign_dispatch_failed",
       providerError: dispatch.error ?? null,
     }
+  }
+
+  if (spouseOnly) {
+    // the offer stays accepted and keeps its own envelope: the spouse's request is recorded beside it
+    const { data: kept, error: keptError } = await supabase.from("offers").select("metadata").eq("id", offerId).eq("brokerage_id", brokerageId).maybeSingle()
+    const spouse_signature_request = { to: signers.map((s) => s.name), provider: dispatch.providerName, envelope_id: dispatch.envelopeId ?? null, status: dispatch.status, at: new Date().toISOString() }
+    const { error: recordError } = keptError ? { error: keptError } : await supabase.from("offers").update({ metadata: { ...((kept as { metadata?: Record<string, unknown> } | null)?.metadata ?? {}), spouse_signature_request } }).eq("id", offerId).eq("brokerage_id", brokerageId)
+    if (recordError) console.error(`[submit-for-signature] offer ${offerId}: the spouse's signature request was not recorded: ${recordError.message}`)
+    return { success: true, message: dispatch.status === "sent" ? "Sent to the spouse to sign" : "Staged for the spouse. Send it from your e-sign window.", dispatchStatus: dispatch.status, handoff: dispatch.handoff ?? null }
   }
 
   const envelopeId: string | null = dispatch.envelopeId ?? null

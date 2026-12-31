@@ -464,7 +464,9 @@ canary({
     resetCalls(); const db = formsWorld(); G.__P.mem = db
     db.tables.contacts = [{ id: fBUYER, brokerage_id: fB, first_name: "Bea", last_name: "Buyer", email: "bea.buyer@mail.example" }, { id: fSELLER, brokerage_id: fB, first_name: "Sam", last_name: "Seller", email: "sam.seller@mail.example" }]
     db.tables.offers = [{ id: fOFFER, brokerage_id: fB, agent_id: fAG_DEAL, contact_id: fBUYER, listing_id: null, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "accepted", property_address: "12 Oak St", transaction_id: fTXN, metadata: {}, created_at: "2026-10-01T00:00:00Z" }]
-    db.tables.transactions = [{ id: fTXN, brokerage_id: fB, agent_id: fAG_DEAL, buyer_agent_id: null, seller_agent_id: null, offer_id: fOFFER, buyer_contact_id: fBUYER, seller_contact_id: fSELLER, property_address: "12 Oak St", property_state: "TX", contract_date: "2026-10-01", contract_closing_date: "2026-12-01", stage: "under_contract" }]
+    // FIXTURE MOVED (wave 160 r9): a TX seller's deal names its listing, where the seller is recorded as not married
+    db.tables.listings = [...(db.tables.listings ?? []), { id: "ls-r9-spouse-fact", brokerage_id: fB, seller_contact_id: fSELLER, state: "TX", metadata: { spouse_joinder: { fact: "unmarried" } } }]
+    db.tables.transactions = [{ id: fTXN, brokerage_id: fB, agent_id: fAG_DEAL, buyer_agent_id: null, seller_agent_id: null, offer_id: fOFFER, buyer_contact_id: fBUYER, seller_contact_id: fSELLER, listing_id: "ls-r9-spouse-fact", property_address: "12 Oak St", property_state: "TX", contract_date: "2026-10-01", contract_closing_date: "2026-12-01", stage: "under_contract" }]
     // WAVE 159 RESUME (lane 159A0, owner ruling OC-5): the authorized TC works only the deals ASSIGNED to it — fTXN names its row.
     db.tables.transaction_coordinators = [{ id: u("f", 74), brokerage_id: fB, user_id: fTC, is_active: true }]; db.tables.transaction_assignments = []
     db.tables.transactions[0].coordinator_id = u("f", 74)

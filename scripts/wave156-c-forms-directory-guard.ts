@@ -588,7 +588,9 @@ async function main() {
     const db = world(); G.__156C.db = db
     db.tables.contacts = [{ id: BUYER, brokerage_id: B, first_name: "Bea", last_name: "Buyer", email: "bea.buyer@mail.example" }, { id: SELLER, brokerage_id: B, first_name: "Sam", last_name: "Seller", email: "sam.seller@mail.example" }]
     db.tables.offers = [{ id: OFFER, brokerage_id: B, agent_id: AG_DEAL, contact_id: BUYER, listing_id: null, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "accepted", property_address: "12 Oak St", transaction_id: TXN, metadata: {}, created_at: "2026-10-01T00:00:00Z" }]
-    db.tables.transactions = [{ id: TXN, brokerage_id: B, agent_id: AG_DEAL, buyer_agent_id: null, seller_agent_id: null, offer_id: OFFER, buyer_contact_id: BUYER, seller_contact_id: SELLER, property_address: "12 Oak St", property_state: "TX", contract_date: "2026-10-01", contract_closing_date: "2026-12-01", stage: "under_contract" }]
+    // FIXTURE MOVED (wave 160 r9): a TX seller's deal names its listing, where the seller is recorded as not married
+    db.tables.listings = [...(db.tables.listings ?? []), { id: "ls-r9-spouse-fact", brokerage_id: B, seller_contact_id: SELLER, state: "TX", metadata: { spouse_joinder: { fact: "unmarried" } } }]
+    db.tables.transactions = [{ id: TXN, brokerage_id: B, agent_id: AG_DEAL, buyer_agent_id: null, seller_agent_id: null, offer_id: OFFER, buyer_contact_id: BUYER, seller_contact_id: SELLER, listing_id: "ls-r9-spouse-fact", property_address: "12 Oak St", property_state: "TX", contract_date: "2026-10-01", contract_closing_date: "2026-12-01", stage: "under_contract" }]
     // WAVE 159 RESUME (lane 159A0, owner ruling OC-5): a coordinator works only the deals ASSIGNED to it — this deal names the
     // TC's transaction_coordinators row (the coordinator id is not a users.id).
     db.tables.transaction_coordinators = [{ id: "f0000000-0000-4000-8000-0000000000c5", brokerage_id: B, user_id: U_TC, is_active: true }]

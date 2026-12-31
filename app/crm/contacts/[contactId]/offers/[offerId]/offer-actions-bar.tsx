@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { setListingBackupOffersAction } from "@/app/actions/listings-kernel"
 import { promoteBackupOffer } from "@/app/actions/buyer-offer/submit-to-compliance"
+import { submitForSignature } from "@/app/actions/buyer-offer/submit-for-signature"
 import { OfferAgentActions, type OfferAgentActionsState } from "@/app/components/offer/offer-agent-actions"
 
 /**
@@ -104,4 +105,21 @@ export function BackupOffersPanel(props: {
       )}
     </section>
   )
+}
+
+/** The held offer's send to the seller's spouse, through the one offer send (submitForSignature). */
+export function SendToSpouseButton({ offerId, name, email, what }: { offerId: string; name: string; email: string; what: string }) {
+  const router = useRouter()
+  const [busy, setBusy] = useState(false)
+  async function send() {
+    setBusy(true)
+    const r = await submitForSignature({ offerId, signers: [{ name, email, role: "spouse" }] })
+    setBusy(false)
+    if (!r.success) { toast.error(r.error ?? "That did not send"); return }
+    const link = "handoff" in r ? r.handoff?.urls[0]?.url : undefined
+    if (link) window.open(link, "_blank", "noopener")
+    toast.success(r.message ?? "Sent")
+    router.refresh()
+  }
+  return <Button className="w-full min-h-11 whitespace-normal" disabled={busy} onClick={send}>Send {name} {what} to sign</Button>
 }

@@ -36,6 +36,8 @@ export interface OfferAgentActionsState {
   buyer_signed:                  boolean
   seller_response_type:          "accepted" | "countered" | "rejected" | null
   fully_signed_contract_on_file: boolean
+  /** What an accepted offer with no deal is waiting on, in words (the offer page's signature hold). */
+  blocked_by?:                   string | null
   compliance_passed:             boolean
   transaction_id:                string | null
   held_backup?:                  boolean
@@ -298,7 +300,7 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
       {!canSubmit && !signed && state.buyer_signed && (
         <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
           <AlertCircle className="h-3 w-3" />
-          Submit unlocks once seller acceptance is recorded
+          {state.blocked_by ? `Held for ${state.blocked_by}. Submit unlocks once that is in.` : "Submit unlocks once seller acceptance is recorded"}
         </span>
       )}
       <input
