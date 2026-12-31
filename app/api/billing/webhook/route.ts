@@ -7,8 +7,8 @@ import { syncBrokeragePlanTier } from "@/lib/billing/sync-plan-tier"
 import { setStripeOnboardingByAccount } from "@/lib/connections/vendor-stripe"
 import { buildSubscriptionPatch, otherLiveSubscription, upsertBrokerageSubscription, type NormalizedStripeSub } from "@/lib/billing/subscription-activation"
 import { deriveSubscriptionSeatState, itemFactsOf, normalizeStripeSubscription, type TierSeatLink } from "@/lib/billing/seat-packages"
-import { TENANT_BILLING_WEBHOOK_EVENTS } from "@/lib/billing/stripe-account-scope"
-import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, sendSubscriptionConfirmation, sendCancellationConfirmation, sendPaymentReceipt, resolveStripeEventTenant, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
+import { STRIPE_REFUND_WEBHOOK_EVENTS, TENANT_BILLING_WEBHOOK_EVENTS } from "@/lib/billing/stripe-account-scope"
+import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, sendSubscriptionConfirmation, sendCancellationConfirmation, sendPaymentReceipt, resolveStripeEventTenant, resolveStripeRefundTenant, recordStripeRefund, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
 // The tenant-admin roster, DERIVED (CLAUDE.md §4: spread the Set, never retype
 // `["broker", "admin", …]`) — lane 140O replaced the inline owner lookup below.
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
@@ -217,7 +217,19 @@ export async function POST(request: NextRequest) {
   // idempotent by their own keys — this guards the side effects around them.
   let eventTenant: string | null
   try {
-    eventTenant = await resolveStripeEventTenant(stripe, event)
+    if (STRIPE_REFUND_WEBHOOK_EVENTS.includes(event.type)) {
+      // A REFUND names its tenant through the Stripe customer → brokerage mapping (legal r3e). A customer no brokerage holds is
+      // not ours; one that maps to two brokerages, or whose object names another, is refused — nothing is booked to either.
+      const rt = await resolveStripeRefundTenant(stripe, supabase, event)
+      if (rt.kind !== "tenant") {
+        const reason = rt.kind === "cross_tenant" ? rt.reason : `Stripe customer ${rt.customer ?? "(none)"} is no brokerage's; nothing was booked.`
+        console.error(`[Billing Webhook] REFUND NOT BOOKED (${rt.kind}) —`, reason, "event:", event.id, event.type)
+        return NextResponse.json({ received: true, applied: false, reason }, { status: 200 })
+      }
+      eventTenant = rt.brokerageId
+    } else {
+      eventTenant = await resolveStripeEventTenant(stripe, event)
+    }
   } catch (err) {
     // Stripe could not say whose event this is — never acknowledged, so it is redelivered.
     console.error("[Billing Webhook] tenant lookup failed:", (err as Error)?.message)
@@ -554,6 +566,20 @@ export async function POST(request: NextRequest) {
         const aboutIso = new Date(subscription.trial_end * 1000).toISOString()
         const sent = await sendSubscriptionReminder(supabase, row as { id: string; brokerage_id: string }, { kind: "trial_end", cycle: reminderCycle("trial_end", aboutIso), aboutIso })
         if (sent.error) console.error("[Billing Webhook] trial reminder not sent:", sent.error)
+        break
+      }
+
+      // ─── REFUNDS AND CREDIT NOTES (legal r3e) ──────────────────────────────────
+      // A refund made with the staff button or in the Stripe Dashboard is booked ONCE (billing_refunds, keyed on the refund id or
+      // the credit note), and the invoice row above carries the net. A failed refund raises one staff exception. No email.
+      case "refund.created":
+      case "refund.updated":
+      case "refund.failed":
+      case "charge.refunded":
+      case "credit_note.created":
+      case "credit_note.voided": {
+        const booked = await recordStripeRefund(supabase, { brokerageId: eventTenant as string, event: event as { type: string; data: { object: any } } }, { client: stripe })
+        refused.push(...booked.refused)
         break
       }
 
