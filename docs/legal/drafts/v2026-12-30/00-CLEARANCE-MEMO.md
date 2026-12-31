@@ -491,6 +491,13 @@ The owner approved the business-terms sheet on 2026-12-31 ("Approve the terms").
 - The 72-hour incident notice (06 §6) has no customer-notice step in the code: clause-map row PL-06-04 stays Missing (string B-33), so the Addendum binds no one until a staffed procedure exists.
 - The public texts cite no statute, so the allocation of telephone-consumer-protection risk to the customer is stated without a citation.
 
+### A.11 Second re-check correction (2026-12-31)
+
+1. **10 §3 said the Studio labels each computer-generated person, and read as if every video were made there. A described video is not.**
+   - **What the product does.** The Create video page (`app/dashboard/videos/create/describe-video-card.tsx`, `app/actions/custom-video.ts`) lets a subscriber pick a licensed stock presenter for a marketing video for the general public. The re-check found that video rendered (`app/api/cron/director-reel-render/route.ts`) without the on-screen AI presenter line. The Video Studio's renders carry it (A.9).
+   - **Wording.** 10 §3 (R4) claims the on-screen statement only for a video made in the Video Studio, says a video made another way may not carry it, and tells the subscriber to check for it and not to publish a video without it. An advertisement that shows a computer-generated person as if real can mislead (FTC Act § 5, 15 U.S.C. § 45; not re-read in this round), so the check before publishing stays with the subscriber until every render carries the line.
+   - **Reported, not built here.** The missing line on the described video is the video lane's to fix, in those two files. Once every render carries it, a new version can drop "may not".
+
 ## Part B — In-product wording decisions (exact strings)
 
 Each string is exact. "{…}" marks a value filled at run time, and none of them is a price. Other lanes own the files. The integrator applies each string and runs that file's guards.
