@@ -460,7 +460,7 @@ async function sectionR() {
   check("the reel is told what each photo shows (buildPromoProps carries photoLabels)", (labelled.inputProps as { photoLabels?: Record<string, string> }).photoLabels?.b === "entry", labelled.compositionId)
   check("control: a name the narration never says gives no word cuts", shotCutFrames(cues, ["pool"]) === null)
   check("source: the composition cuts on those frames", /shotCutFrames\(props\.captionsCues/.test(src("remotion/JustListedReel.tsx")))
-  check("source: lines spoken over a held cover are lifted above its title", /frame < coverCaptionsUntil \? 63/.test(src("remotion/JustListedReel.tsx")))
+  check("source: lines spoken over a held cover are lifted above its title", /frame < coverCaptionsUntil \? 30/.test(src("remotion/JustListedReel.tsx")))
   check("source: both writing prompts carry the fair-housing floor", ["render-just-listed", "render-newsletter-video"].every((r) => /\$\{FAIR_HOUSING_WRITING_FLOOR\.join/.test(src(`app/api/internal/remotion/${r}/route.ts`))))
   // The limiter, on real files (the mixer's trim applies exactly this filter).
   const { masterTrimFilter, masterTrimGainDb } = await import("../lib/remotion/music-filter-graph")
