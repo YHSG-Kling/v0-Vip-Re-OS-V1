@@ -1,0 +1,150 @@
+
+> vip-smart-real-estate-os@0.0.0 test:marketing-loops
+> tsx scripts/marketing-loops-guard.ts
+
+
+═══ §A — every loop has a STARTER that hands due work to its door (no click needed when the trigger is a schedule / event) ═══
+  ✓ POSITIVE CONTROL: the call finder sees a call and refuses a comment
+  ✓ /api/cron/lifetime-customer-touchpoints is scheduled (lib/kernel/cron-dispatch.ts)
+  ✓ /api/cron/lifetime-customer-touchpoints calls arbitrateLifetimeTouch( — the loop starts on the schedule
+  ✓ /api/cron/ghost-detection is scheduled (lib/kernel/cron-dispatch.ts)
+  ✓ /api/cron/ghost-detection calls runGhostReengagement( — the loop starts on the schedule
+  ✓ /api/cron/queue-drain is scheduled (lib/kernel/cron-dispatch.ts)
+  ✓ /api/cron/queue-drain calls executeBundleFollowOnTask( — the loop starts on the schedule
+  ✓ omnipresence's automatic starter: video completion → distributeRepurposedVideoAsDraft (lib/orchestrator/internal.ts)
+  ✓ refurbish's automatic starter: a finished broadcast reel → the Asset Manager's repurpose_shorts_handoff (manager-signals)
+  ✓ the lifetime_touch planner row is in ARBITER_PLANNER_ENTRY_POINTS (door lib/sphere/lifetime-touch-arbitration.ts)
+  ✓ the lifetime door calls arbitratePlannedTouch( and requires the touch's channel (halt on no lawful channel)
+  ✓ the anniversary send is reached only after the arbiter (arbiterSays … kind anniversary precedes sendAnniversaryMessage)
+  ✓ the birthday send is reached only after the arbiter
+  ✓ the moments pass conducts an ARBITER-DEFERRED anniversary (it no longer only reconciles every home_anniversary row)
+
+═══ §B — LIFETIME through the REAL arbitratePlannedTouch (memSupabase; the model is never asked) ═══
+  ✓ POSITIVE RUN: a consented past client's anniversary → send (the planner verdict stands without the model)
+  ✓ ADVERSE: an opted-out Contact is HALTED at the door (no lawful channel) — nothing is sent
+  ✓ ADVERSE: the agent took the thread (a person wrote 10 minutes ago) → HELD, no automated touch on top
+  ✓ the hold is PERSISTED as a scheduled touchpoint (deferred_by lifetime_touch) — a wait is never a dropped touch
+  ✓ ADVERSE: a REPLAY of the same held touch writes no second deferral (idempotent per contact · type · due date)
+  ✓ a RECENT INBOUND (they wrote an hour ago, after our last touch) is answered now — never deferred like an old quiet relationship
+  ✓ the arbiter's 'agent personally' choice writes the agent task (routeToAgent) — the next item is a person's
+  ✓ ADVERSE: an arbiter that cannot run is a WAIT (said), never a send nobody decided
+  ✓ every real arbitration was LEDGERED (LAW 5) under the lifetime_touch planner
+
+═══ §C — GHOST: an old quiet person is not a recent inbound ═══
+  ✓ POSITIVE: no inbound on record → a ghost
+  ✓ POSITIVE: last inbound 40 days ago (threshold 14) → a ghost
+  ✓ ADVERSE: a recent inbound (3 days ago) is NOT treated as a ghost
+  ✓ ADVERSE: an unreadable history is NOT read as silence (skipped)
+  ✓ the ghost runner reads the conversation history's latest INBOUND and skips a non-ghost before any touch
+
+═══ §D — OMNIPRESENCE: coordinated, staggered, never simultaneous repeats ═══
+  ✓ POSITIVE: every platform gets ONE slot
+  ✓ never simultaneous: no two platforms share a slot
+  ✓ cross-channel fatigue HOLDS the second channel by the tenant's floor (48h after the first)
+  ✓ ADVERSE: a REPLAY skips every platform that already carried the source (no double-post)
+  ✓ …and the one new platform waits the floor after the LAST carried slot (no burst on re-run)
+  ✓ POSITIVE CONTROL: another source's lineage does not block this one
+  ✓ a duplicate platform in the format list is ONE post
+  ✓ executePipeline schedules each post at its planned slot (never `new Date()` for every platform) and refuses on unreadable lineage
+  ✓ the completion-side distributor staggers its drafts (scheduled_for from the planner) and keeps them PENDING approval
+
+═══ §E — REFURBISH: lineage + licence ═══
+  ✓ ADVERSE: an external asset WITHOUT a stated license may NOT be reused — it is idea_only (no media, no text carried)
+  ✓ ADVERSE: an asset with no source at all is refused (no_lineage)
+  ✓ ADVERSE: an invented basis is refused (only own_content / licensed)
+  ✓ POSITIVE: the tenant's own row carries its lineage and licence by ownership
+  ✓ POSITIVE: an external source with a stated licence is allowed and its lineage is the original's URL
+  ✓ repurposeVideoUrl asks the refurbish gate before it generates anything
+  ✓ repurposeUrlToBrandedVideo asks the refurbish gate before it generates anything
+  ✓ repurposeUrlToBlogPost asks the refurbish gate before it generates anything
+  ✓ repurposeUrlToPodcast asks the refurbish gate before it generates anything
+  ✓ executePipeline asks the refurbish gate before it generates anything
+  ✓ the blog / podcast refurbishes record their lineage + license (repurposed_content_log notes)
+  ✓ the distributor records lineage per drafted post
+
+═══ §F — lane 153K carried findings in marketing producers ═══
+  ✓ POSITIVE CONTROL: the literal finder sees a live fallback
+  ✓ no `?? "noreply@vipre.io"` sender in the preset email orchestrator; unset is refused by name
+  ✓ no `?? "platform.com"` sender in app/actions/ai-newsletter.ts; unset is refused by name
+  ✓ no `?? "platform.com"` sender in app/api/cron/publish-newsletters/route.ts; unset is refused by name
+  ✓ the newsletter cron DEFERS before it CLAIMS when the sender domain is unset (no stranded 'sending' campaign)
+  ✓ ADVERSE: a video addressed to a contact (personal) is REFUSED — no public post is inserted
+  ✓ a public video by a NON-approver → the post waits PENDING (draft), never 'approved' by nobody
+  ✓ POSITIVE: an approver's release → approved + scheduled with approved_by recorded
+  ✓ app/actions/video/distribute-video.ts inserts its video social post through the approval helper (no literal approval_status "approved" on a social_posts insert)
+  ✓ lib/kernel/video.ts inserts its video social post through the approval helper (no literal approval_status "approved" on a social_posts insert)
+  ✓ POSITIVE CONTROL: the emission finder sees the REAL publish emit in the cron
+  ✓ generateSocialPost no longer emits SOCIAL_POST_PUBLISHED on mere generation
+
+═══ §G — BUNDLES: the follow-on door (behaviour: test:campaign-bundle-follow-on) ═══
+  ✓ the bundle follow-on asks arbitratePlannedTouch with the item's channel REQUIRED, and a halt skips the piece (opted out → not sent)
+
+═══ §H1 — PERSONA / THEM-FIRST before the first draft (email · social · books · sequences): never a guessed persona ═══
+  ✓ POSITIVE: one authored persona → a persona brief on its them-first arc, with the reader's concerns
+  ✓ the compliance gate is told the RESOLVED persona
+  ✓ ADVERSE: persona UNREADABLE → generic-safe draft (says why), never the persona it could not confirm
+  ✓ ADVERSE: no persona on record → generic-safe
+  ✓ ADVERSE: a MIXED audience → generic-safe (one persona's arc would mis-address the rest)
+  ✓ ADVERSE: 'senior' has no authored arc → generic-safe, never another persona's script
+  ✓ ADVERSE: 'foreclosure' has no authored arc → generic-safe, never another persona's script
+  ✓ ADVERSE: 'other' has no authored arc → generic-safe, never another persona's script
+  ✓ ADVERSE: 'made_up' has no authored arc → generic-safe, never another persona's script
+  ✓ POSITIVE: readRecipientPersona reads contacts.contact_persona in the tenant (+ the side)
+  ✓ POSITIVE: a lead's persona comes from leads.persona
+  ✓ ADVERSE: another tenant's contact reads as NO persona (tenant-pinned), not its persona
+  ✓ ADVERSE: a REFUSED persona read is a named readError (→ generic-safe), never a silent null
+  ✓ email: the campaign copy door reads marketing_campaigns.audience_personas and builds the brief BEFORE the model call
+  ✓ email: the brand-voice gate is told the resolved persona (complianceGatePersona), not the raw request
+  ✓ POSITIVE CONTROL: the guessed-persona finder sees a planted `persona: "first_time"`
+  ✓ social: the draft door builds the reader brief before generateObject and hands the gate complianceGatePersona — the hard-coded "first_time" guess is gone
+  ✓ books: the project stores the reader brief at start and every manuscript system prompt renders it (bookReaderBrief: generic-safe for older projects)
+  ✓ POSITIVE CONTROL: the null-persona finder sees a planted `persona: null` relationship
+  ✓ sequences: the step READS the enrolled person's persona before the arbiter and hands it over (no `persona: null`)
+
+═══ §H2 — ROI: SMS sends reach the ledger as campaign touchpoints; SMS + podcast outcomes are measured or N/A with the reason (never $0) ═══
+  ✓ POSITIVE: an accepted SMS to a Contact under a verified in-tenant campaign → ONE touchpoint planned
+  ✓ ADVERSE: no campaign named → NOT attributed, with the reason
+  ✓ ADVERSE: a campaign not verified in the tenant → NOT attributed, with the reason
+  ✓ ADVERSE: no Contact → NOT attributed, with the reason
+  ✓ ADVERSE: a send the provider refused → NOT attributed, with the reason
+  ✓ sms: the preset door verifies the campaign IN THE TENANT, asks the plan, and records an sms touchpoint
+  ✓ POSITIVE: SMS activity counts only sms touchpoints (3) and reach distinct Contacts (2)
+  ✓ POSITIVE: podcast activity = distinct episodes published under a campaign (2)
+  ✓ ADVERSE: an UNMEASURED channel reads N/A with its reason — never 0 / $0
+  ✓ ADVERSE: podcast reach is ALWAYS N/A (listens are not read back from the host — owner-held), even with episodes published
+  ✓ roi-ledger: the authorized ledger reads touchpoint channel + podcast episodes in window and fills decisionMetrics.channelOutcomes (CSV carries them)
+
+═══ §H3 — PODCAST RECOVERY: bounded retry of a transient failure; a terminal failure is not retried ═══
+  ✓ classify "No podcast distributor connected (Connec" → terminal
+  ✓ classify "Webhook failed: 404" → terminal
+  ✓ classify "Distributor rejected the episode" → terminal
+  ✓ classify "Webhook failed: 503" → transient
+  ✓ classify "connect ETIMEDOUT 1.2.3.4:443" → transient
+  ✓ classify "something unexplained" → terminal
+  ✓ POSITIVE: a transient failure goes back to `queued` with attempt 1 and a bounded wait (+15 min)
+  ✓ ADVERSE: a TERMINAL failure is `failed` and NOT retried (no next attempt)
+  ✓ ADVERSE: the 4th transient failure is final (bounded — never retried forever)
+  ✓ a queued retry waits for next_attempt_at; a due / unstamped row is attempted
+  ✓ the distribute cron asks the retry policy on failure, honours next_attempt_at, and emits PODCAST_EPISODE_FAILED only when final
+
+═══ §H4 — EDUCATION: delivered → event → receipt (attribution) → bounded redelivery ═══
+  ✓ a never-offered lesson → new
+  ✓ a lesson in flight / sent is left alone
+  ✓ POSITIVE: a transiently FAILED lesson delivery is re-offered (attempt 1)
+  ✓ POSITIVE: an assignment whose proposal never landed is re-proposed on the SAME assignment
+  ✓ ADVERSE: a failure a retry cannot change (opted out) is terminal
+  ✓ ADVERSE: the agent's rejection is terminal (never re-offered behind their back)
+  ✓ ADVERSE: the budget is bounded (3 attempts → terminal)
+  ✓ ADVERSE: no assignment to count on → not retried (never unbounded)
+  ✓ POSITIVE: the consumer stamps the delivery RECEIPT on the assignment (the attribution engagement is read against) and keeps its existing keys
+  ✓ ADVERSE: another tenant's assignment is NOT stamped — the miss is said, not a silent success
+  ✓ ADVERSE: a refused read is a named failure
+  ✓ event: approveClientMessage emits CLIENT_EDUCATION_DELIVERED only for a learning_module message, AFTER it is marked sent
+  ✓ the event is a real KernelEvent member
+  ✓ consumer: the reactor branch on CLIENT_EDUCATION_DELIVERED calls stampEducationDelivered
+  ✓ recovery: the producer asks decideEducationRedelivery, records the attempt BEFORE re-proposing, and re-proposes on the existing assignment
+
+ BLIND SPOTS: §A proves wiring, not deployment; §B runs the real door with the model refused (the planner verdict) — a model's choice is a seam in two cases (agent / thrown arbiter); §F's approver resolver is a seam (requirePublishApprover has its own proof); omnipresence lineage keys on source_id. No provider was called.
+
+ RESULT: 119 passed, 0 failed
+ ✅ MARKETING_LOOPS_OK

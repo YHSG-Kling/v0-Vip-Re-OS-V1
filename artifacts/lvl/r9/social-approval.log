@@ -1,0 +1,19 @@
+
+> vip-smart-real-estate-os@0.0.0 test:social-approval
+> tsx scripts/social-approval-gate-simulator.ts
+
+══════════════════════════════════════════════════
+ Social approval gate simulator (Command Center consolidation)
+══════════════════════════════════════════════════
+
+[Layer 1 · scheduled-time escalation]
+  ✓ post scheduled days out → ok
+  ✓ post scheduled within 48h → due
+  ✓ post scheduled within 24h → breached (push the operator)
+
+[Layer 2 · live Command Center social gate]
+  ⏭  Skipped — SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set (pure layer ran).
+
+──────────────────────────────────────────────────
+ RESULT: 3 passed, 0 failed
+ ✅ Social approvals governed from the one Command Center — pending can't reach a feed
