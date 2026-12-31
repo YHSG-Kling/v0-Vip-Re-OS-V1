@@ -1,0 +1,217 @@
+# Wave 160: owner rulings and binding rules
+
+Rebuilt 2026-12-30 after the container change. Every builder and reviewer reads this file. Quotes are the owner's words.
+
+## Scale and end state
+- **Award scale, owner 2026-12-29:** "there is nothing "standard" about this os that has no comparison in the market today so a video rating shouldn't be "standard" as an end goal."
+  - 3 = market standard, 4 = beats the market, 5 = award-level.
+  - The floor is 22/25 with none below 4. The target is 24/25, and every 4 names what would make it a 5.
+- **End state, owner 2026-12-29:** "after all legal is cleared including the wording which was held for counsel, tests are complete, scored and the end goal of "award winning" features and functionality is achieved; redo the screenshots aw well, scoring, etc. and those tests goals are over achieved".
+- **ElevenLabs:** the connected account is TEST-ONLY. Production goes through the platform or tenant key via `lib/providers/elevenlabs`.
+
+## Database and sandbox
+- **Live demo data:** "running against the live database is acceptable for all lanes since we are not live yet." The live database is project `hrvaqgvukzxfskkcrwbt`.
+  - Lanes have no database credentials. The integrator runs SQL.
+  - Lanes write migrations; only the integrator applies them.
+- **Fictional rows** are tagged `wave160-pilot` and cleaned up with counts.
+- "demo data never confers consent."
+- **Sandbox only.** No paid calls, live posts, ad spend, outreach, legal approval or public release.
+- **Local proofs for now** (owner 2026-12-28). DocuSign, Stripe, Twilio, Meta and Google ads, and D-ID keys are owner items. Without them, the proof is local contract tests and real local files.
+
+## Rulings on ads, money and leads
+- **Ads must not burden the agent:** AI does the work, a person approves.
+  - "add a screen for Google ad keywords but this should not be a burden on the user to figure this out, ai comes up with this so that the ad has the best outcome"
+  - "the same should apply for meta ads targeting and copy and any other ads such as chatgpt and tv"
+- **Levels:** "for ads, etc can be from a brokerage, team leader or an agent level. this should be evaluated for the different functionality in the os"
+- **OI-W160-1:** launch authority follows whose account and money a campaign uses.
+  - The payer contract is `ad_campaigns.targeting_config.payer = {owner_type, owner_id, credential_id}`.
+  - Release matrix: the agent releases agent-paid spend; a broker-class seat releases brokerage-paid spend; the lead of THAT team releases team-paid spend.
+- **OI-W160-2:** "Route to who paid". A paid lead goes to whoever paid for the campaign.
+- **OI-W160-3:** "Brokerage pays all unless the tenant is team or solo agent". Inside a brokerage tenant, team-paid applies only when the team chose it.
+- **OI-W160-4:** "metered subscriptions should still get an email with the amount".
+- **OI-W160-5:** "the user shouldn't be able to create a home value lead magnet until they connect their calendar".
+- **OI-W160-6:** account deletion follows real-estate record law and the ElevenLabs model.
+  - Owner: "Keep no clock". Retention never deletes automatically.
+  - A deletion request still gets an SLA: acknowledge within 2 business days; complete or explain within 30 days.
+- **Renewal notice:** 7 days before a monthly charge and 30 days before an annual one. An annual notice still undelivered 3 days before the charge escalates to platform billing. An annual renewal is never charged without its notice: the charge is held.
+
+## Rulings on communications
+- **Hand-dial, OI-W160-8, owner 2026-12-30:** "yes an agent may still hand dial a client about an open deal since those are transaction related calls"
+  - After a stop, automated calls and texts stay blocked.
+  - A hand dial is allowed only to a party in an ACTIVE transaction with the brokerage, behind a warning naming the request date.
+- **Toll-free opt-out, OI-W160-7:** RESOLVED by "Approve the plan", owner 2026-12-30, approving COMMS-PLAN.md.
+  - One shared platform toll-free opt-out line.
+  - Marketing voicemail drops need prior express written consent.
+  - Deal-update drops go first.
+  - Campaign drops stay held until the line is live.
+  - Basis: 47 CFR 64.1200(b)(3) requires an automated opt-out reachable by a toll-free number on a prerecorded telemarketing voicemail.
+- **One STOP vocabulary for every door, OI-W160-10** (integrator ruling under CLAUDE.md §6; the owner may override).
+  - A texted or spoken stop blocks automated texts AND automated calls for that brokerage.
+  - Email and mail are untouched unless the words name them.
+  - A hand dial is allowed only to active-deal parties.
+  - Never claim a removal that was not saved. If the write is refused, say a team member will confirm it, and file the exception.
+- **National scope, OI-W160-11, owner 2026-12-30:** "note that this os covers all of the us not just florida".
+  - Every rule is a federal floor plus state rows in `lib/compliance-rules/law-rule-registry.ts`. There are no single-state branches.
+  - A missing state row reads "no state rule on file", never "allowed".
+  - An area code never establishes a state or a time zone.
+  - Calling hours: the federal floor is 8 a.m. to 9 p.m. at the called party's location (64.1200(c)(1)). Take the stricter of that and the verified state's row. With an unverified address, take the strictest across the tenant's states (`deriveTenantJurisdictions`).
+
+## Rulings on deals
+- **Active Under Contract, owner 2026-12-29, typed into the Pilot A lane:** "active under contract does not mean that the property is still being shown or accepting back up offers. it means that there are contigecies that need to be cleared first"
+  - No showings and no backup offers by default.
+  - Backup offers are invited only when the listing agent records the seller's "accepting backup offers: yes" (who and when), only while Active Under Contract. This is OI-W160-9.
+- **Countered chain** (integrator ruling): a contract forms when every party has signed the FINAL counter and acceptance is delivered.
+- **Video scripts:** "an agent can approve their video script".
+- **Listing status:** after a compliance-gate deal the listing goes Active Under Contract. Title issues and the seller should see it.
+- **Rejecting a lead** prompts for a reason.
+- **Standing delegation**, 2026-12-26: "Since you are the expert at real estate businesses, answer the questions you have using your experience". Practice questions are decided by the integrator, and each decision is recorded.
+
+## Engineering rules (CLAUDE.md governs; these are the traps)
+- **Architecture.**
+  - The 13 manager keys are fixed: add none.
+  - Never add a second kernel, studio, lead, telephone, consent, notification, task, scheduler, queue, approval or state-rules system.
+  - The import-graph cap is 5,300.
+  - No new module directories under `app/` or `lib/`.
+- **Tests.**
+  - Never weaken an assertion, inflate a baseline, silence an error or mark a failing test green.
+  - A moved check is labelled RULE MOVED BY THE OWNER (only where the owner ruled), WORDING MOVED or FIXTURE MOVED, and keeps a control.
+  - Every new guard needs a positive control and must be shown to go red on the base commit.
+- **Commands.**
+  - Run one tsx at a time: `flock /tmp/claude-0/s/693151051605/scratchpad/TSX.lock env NODE_OPTIONS=--max-old-space-size=6144 npx tsx <file>`.
+  - Any dev server, Playwright capture or Remotion render runs under `/tmp/claude-0/s/693151051605/scratchpad/SCREEN.lock`. Wrapper text never contains "next dev" or "next-server".
+  - Never run `npm run guard`, `npm run type-check` or either of its two programs in a lane.
+  - Never grep or glob recursively from the repo root.
+- **Artifacts and secrets.**
+  - Artifacts (PDFs, MP4s, MP3s, screenshots) go to `/tmp/claude-0/s/693151051605/scratchpad/keep/artifacts/<lane>/`, never inside the worktree.
+  - No secret, model identifier or personal detail goes in an artifact or an external request.
+- **Commits.** Every commit ends with:
+  ```
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+  Claude-Session: https://claude.ai/code/session_01GdDuXsLVyoQdZMvF46GBZk
+  ```
+- **Backup (owner 2026-12-30: "save periodically to our backup").**
+  - Commit early: at least after every finished item, and never sit more than about 30 minutes on uncommitted work.
+  - After each commit run `/tmp/claude-0/s/693151051605/scratchpad/backup.sh`. It also runs by itself every 20 minutes and captures uncommitted work.
+  - Never push anything yourself.
+# Autonomy loop rules (owner 2026-12-30)
+
+The owner asked: "don't forget to add autonomy features and loops which should be already in the code using your expertise in autonomous loops and agentic ai os system engineering".
+
+Every loop a lane adds follows all ten rules.
+
+1. **Existing machinery only.** Use what is already there:
+   - schedules: `lib/kernel/cron-dispatch.ts` and `vercel.json`;
+   - reactions: `lib/kernel/event-reactor.ts`;
+   - spend: `lib/kernel/autonomy-budgets.ts` (`consumeAutonomyEnvelope`);
+   - decisions: `lib/kernel/approval-authority.ts`;
+   - human queue: `lib/kernel/exception-center.ts`;
+   - self-heal: `lib/kernel/self-heal-ledger.ts`;
+   - evidence: `withActionLedger` (`lib/kernel/action-ledger.ts`);
+   - approval push: the approval-push route;
+   - domains: `MAINTENANCE_DOMAINS` (`lib/kernel/manager-registry.ts`).
+
+   No new scheduler, queue or notifier.
+2. **Protective vs risk-raising.** A protective action (pause, hold, stop offering, refuse) may run without a person. A risk-raising action (spend more, send, release, launch) is proposed for approval by the seat that owns the money or the relationship.
+3. **Idempotent.** Each step has a dedupe key of (entity, stage, period). A duplicate tick or callback changes nothing and sends nothing twice.
+4. **Fail closed.** An unreadable read refuses and escalates "could not check". It never reads as "all clear" and never acts as if it had checked.
+5. **Bounded.** Retries, re-schedules and proposal lifetimes have caps and expiry. An expired request closes with a reason; it is never approved by silence.
+6. **Time-bound escalation.** If nobody acts, escalate one level at a stated time, once per stage: owner, then supervisor, then platform where that applies.
+7. **Tenant autonomy setting.** Respect the tenant's AI/autonomy switch. With AI off, the loop still observes and notifies, executes nothing AI-authored, and says so. A protective billing or compliance hold is not an AI action and still runs.
+8. **Close and record.** Every step writes a ledger row: who or what initiated it, why, the evidence, the policy that permitted it, the tool, the provider, the cost and the result. The loop closes on completion, refusal-with-reason or expiry.
+9. **Register.** Add a `MAINTENANCE_DOMAINS` row and an open-loop ledger item. The ledger guard accepts only waves 142–147 today, so give the integrator the items; do not edit that guard.
+10. **Proof (SIMULATED).** Prove the loop with:
+    - one full journey;
+    - the adverse cases: wrong seat, unreadable read, duplicate tick, expired request, AI off;
+    - a positive control that goes red on the base commit;
+    - evidence labels.
+#!/usr/bin/env bash
+# Snapshot the integration head, every lane worktree (committed AND uncommitted work) and $S/keep
+# (notes + artifacts) into ONE commit on wip/wave159-UNVERIFIED-backup. Uses throwaway index files only:
+# no real index, branch or working tree is touched. Files over 15 MB are left out and listed.
+set -u
+S=/tmp/claude-0/s/693151051605/scratchpad
+REPO=/home/user/v0-Vip-Re-OS-V1
+LOG=$S/logs/backup.log
+CAP=$((15*1024*1024))
+REF=wip/wave159-UNVERIFIED-backup
+cd "$REPO" || exit 1
+exec 9>"$S/BACKUP.lock"; flock -n 9 || { echo "$(date -u +%FT%TZ) skip: another backup is running" >>"$LOG"; exit 0; }
+ts=$(date -u +%FT%TZ)
+skipped=""
+snap() { # $1 work tree, $2 label, $3 base commit or "" -> prints a commit sha
+  local wt=$1 label=$2 base=$3 idx="$S/.bk-idx-$2"
+  rm -f "$idx"
+  if [ -n "$base" ]; then GIT_INDEX_FILE=$idx git -C "$wt" read-tree "$base" || return 1; fi
+  if [ -n "$base" ]; then
+    GIT_INDEX_FILE=$idx git -C "$wt" add -A -- . >/dev/null 2>&1 || return 1
+    paths=$(GIT_INDEX_FILE=$idx git -C "$wt" diff --cached --name-only --diff-filter=AM "$base")
+  else
+    GIT_INDEX_FILE=$idx git --git-dir="$REPO/.git" --work-tree="$wt" add -A -f -- . >/dev/null 2>&1 || return 1
+    paths=$(GIT_INDEX_FILE=$idx git --git-dir="$REPO/.git" --work-tree="$wt" ls-files)
+  fi
+  while IFS= read -r p; do
+    [ -z "$p" ] && continue
+    f="$wt/$p"; [ -f "$f" ] || continue
+    if [ "$(stat -c %s "$f")" -gt $CAP ]; then
+      if [ -n "$base" ]; then GIT_INDEX_FILE=$idx git -C "$wt" rm -q --cached -- "$p"; else GIT_INDEX_FILE=$idx git --git-dir="$REPO/.git" --work-tree="$wt" rm -q --cached -- "$p"; fi
+      skipped="$skipped $label:$p"
+    fi
+  done <<< "$paths"
+  if [ -n "$base" ]; then tree=$(GIT_INDEX_FILE=$idx git -C "$wt" write-tree); else tree=$(GIT_INDEX_FILE=$idx git --git-dir="$REPO/.git" write-tree); fi
+  rm -f "$idx"
+  if [ -n "$base" ] && [ "$tree" = "$(git -C "$wt" rev-parse "$base^{tree}")" ]; then echo "$base"; return 0; fi
+  if [ -n "$base" ]; then git commit-tree "$tree" -p "$base" -m "snapshot of $label: uncommitted work on top of $base ($ts)"
+  else git commit-tree "$tree" -m "snapshot of keep/ (notes and artifacts, $ts)"; fi
+}
+MAIN=$(git rev-parse HEAD)
+list="main=$(snap "$REPO" main "$MAIN")"
+for wt in "$S"/lanes/*/; do
+  wt=${wt%/}; [ -e "$wt/.git" ] || continue
+  name=$(basename "$wt"); head=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || continue
+  c=$(snap "$wt" "$name" "$head") && list="$list $name=$c"
+done
+k=$(snap "$S/keep" keep "") && list="$list keep=$k"
+fp=$(echo "$list" | sed 's/keep=[0-9a-f]*//' ; git rev-parse "$k^{tree}" 2>/dev/null)
+if [ -f "$S/.bk-last" ] && [ "$fp" = "$(cat "$S/.bk-last")" ]; then echo "$ts unchanged, nothing pushed" >>"$LOG"; exit 0; fi
+msg="WIP backup (UNVERIFIED): integration head $MAIN
+$(echo "$list" | tr ' ' '\n')
+${skipped:+left out (over 15 MB):$skipped}
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GdDuXsLVyoQdZMvF46GBZk"
+for i in 1 2 3 4; do
+  if git fetch -q origin "$REF"; then
+    pargs="-p FETCH_HEAD"; for e in $list; do pargs="$pargs -p ${e#*=}"; done
+    C=$(git commit-tree "$MAIN^{tree}" $pargs -m "$msg") && git push -q origin "$C:refs/heads/$REF" && { echo "$fp" >"$S/.bk-last"; echo "$ts BACKUP $C :: $list ${skipped:+SKIPPED$skipped}" >>"$LOG"; echo "BACKUP $C"; exit 0; }
+  fi
+  sleep $((i*5))
+done
+echo "$ts BACKUP FAILED :: $list" >>"$LOG"; echo "BACKUP FAILED"; exit 1
+ads
+f6
+lp1
+lp2
+lvc
+lvl
+nat
+pa
+pb
+7bdd2106552ee08b700bba85bb506b18980803bc
+w160-ads
+grep: RECOVERED-PROMPTS.md: No such file or directory
+/tmp/claude-0/s/693151051605/scratchpad/keep/notes/RECOVERED-PROMPTS.md:96:4. **Unreadable subscription.** An unreadable subscription or notice record refuses and escalates "could not check". It never
+/tmp/claude-0/s/693151051605/scratchpad/keep/notes/RECOVERED-PROMPTS.md:140:4. **F4.** After a stop, a hand dial is allowed only to a party in an ACTIVE transaction with the brokerage, behind a warnin
+total 8
+drwxr-xr-x 2 root root 4096 Dec 30 06:59 .
+drwxr-xr-x 4 root root 4096 Dec 30 06:59 ..
+143341a3-3158-546e-a637-0e8308751cbe
+agent-a0ea7ba9f111f10e8.meta.json
+agent-a46e3ed8a604fb8d0.meta.json
+agent-a576054ae4e7548c8.meta.json
+agent-a6ec612af8d48cf68.meta.json
+agent-a814afd1a886de3ab.jsonl
+agent-a814afd1a886de3ab.meta.json
+agent-a8bd66c3268e64d9e.meta.json
+agent-ac84ef15097cb8875.jsonl
+agent-ac84ef15097cb8875.meta.json
+agent-ac84ef15097cb8875.prefix.json
