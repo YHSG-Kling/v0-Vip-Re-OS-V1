@@ -71,9 +71,9 @@ export function providerEventOutcome(event: string | null | undefined, status: s
 // ─── WHO MUST SIGN ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type AddendumSide = "buyer" | "seller"
-type PrincipalRole = "buyer" | "co_buyer" | "seller" | "co_seller"
+type PrincipalRole = "buyer" | "co_buyer" | "seller" | "co_seller" | "spouse"
 
-export interface AddendumPrincipal { side: AddendumSide; role: PrincipalRole; name: string | null; email: string | null; source: "contact" | "participant" | "entered" }
+export interface AddendumPrincipal { side: AddendumSide; role: PrincipalRole; name: string | null; email: string | null; source: "contact" | "participant" | "entered" | "recorded" }
 export interface CounterpartyAgent { side: AddendumSide; name: string | null; email: string | null; verified: boolean }
 
 export interface AddendumRoutingInput {
@@ -92,13 +92,15 @@ export interface AddendumRoutingInput {
   brokerApproval: { approvedBy: string; approvedAt: string } | null
   /** The sender holds the brokerage-finance admin role, so their send IS the approval. */
   senderMayApproveCommission: boolean
+  /** Why a seller's spouse rule cannot be satisfied yet (lib/esign/dispatch-packet.ts marriedSellerHold), or null. */
+  joinderHold?: string | null
   /** The sender confirmed an outside agent's address the platform has not verified. */
   confirmedCounterpartyAgent: boolean
 }
 
 interface AddendumRecipient { order: number; side: AddendumSide | null; role: string; name: string; email: string; kind: "party_signature" | "attorney_review" }
 interface AddendumRequirement { side: AddendumSide; role: string; route: "envelope" | "counterparty_agent"; email: string | null }
-interface AddendumBlocker { code: "missing_signer" | "invalid_email" | "duplicate_signer" | "sender_is_signer" | "no_counterparty_route" | "counterparty_unverified" | "broker_approval_required" | "no_represented_party"; message: string }
+interface AddendumBlocker { code: "missing_signer" | "invalid_email" | "duplicate_signer" | "sender_is_signer" | "no_counterparty_route" | "counterparty_unverified" | "broker_approval_required" | "no_represented_party" | "spouse_joinder"; message: string }
 export interface AddendumRoutingPlan {
   /** Our envelope, in signing order (the provider routes by position — see `signingOrder`). */
   recipients: AddendumRecipient[]
@@ -141,6 +143,8 @@ export function planAddendumSignatureRouting(input: AddendumRoutingInput): Adden
   if (input.representedSides.length === 0) {
     blockers.push({ code: "no_represented_party", message: `${SELECT_SIGNERS_MESSAGE} This brokerage represents neither side on file for this contract, so there is no client to send it to.` })
   }
+
+  if (input.joinderHold) blockers.push({ code: "spouse_joinder", message: input.joinderHold })
 
   for (const side of sides) {
     if (input.representedSides.includes(side)) {

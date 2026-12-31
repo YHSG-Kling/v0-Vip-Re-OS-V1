@@ -102,7 +102,7 @@ export function evaluateExecution(
  * the listing agreement.
  */
 export type JoinderTrigger = "homestead" | "community" | "dower"
-const row = (trigger: JoinderTrigger, citation: string, verified = true, also?: { trigger: JoinderTrigger; citation: string }) => ({ trigger, citation, verified, also })
+const row = (trigger: JoinderTrigger, citation: string, verified = true, also?: { trigger: JoinderTrigger; citation: string }, note?: string, read?: string) => ({ trigger, citation, verified, also, note, read })
 export const SPOUSAL_JOINDER_STATES: Record<string, ReturnType<typeof row>> = {
   FL: row("homestead", "Fla. Const. art. X § 4(c)"),
   TX: row("homestead", "Tex. Fam. Code § 5.001"),
@@ -125,9 +125,10 @@ export const SPOUSAL_JOINDER_STATES: Record<string, ReturnType<typeof row>> = {
   WA: row("community", "RCW 26.16.030(3)"),
   OH: row("dower", "Ohio Rev. Code § 2103.02"),
   KY: row("dower", "KRS 392.020", false),
-  // Both Arkansas triggers; the stricter (dower) decides. The memo names the homestead rule without a section: § 18-12-403 is
-  // the builder's own citation, for the legal lane to confirm.
-  AR: row("dower", "Ark. Code § 28-11-301", false, { trigger: "homestead", citation: "Ark. Code § 18-12-403" }),
+  // Both Arkansas triggers; the stricter (dower) decides. Verified by the legal lane.
+  AR: row("dower", "Ark. Code § 18-12-402", true, { trigger: "homestead", citation: "Ark. Code § 18-12-403" },
+    "The spouse joins the instrument or conveys by separate document. The notarized acknowledgment is taken on the deed or mortgage at closing; signing here does not satisfy it.",
+    "read 2026-12-30: Justia, FindLaw and the text of Act 1164 of 1993"),
 }
 
 /**
@@ -164,8 +165,9 @@ export function spousalJoinderHold(input: { state: string | null; sellers: strin
   const unconfirmed = rule && !rule.verified ? " Rule not yet confirmed by counsel." : ""
   const remedy = rule?.trigger === "dower" ? "The spouse's own signature releases dower; no statement replaces it." : "Or record the fact that removes the requirement."
   const who = input.sellers.join(" and ")
-  if (married) return `The spouse of ${who} has not been added to sign${cite ? ` (${cite})` : " (the property's state is not recorded)"}. Add the spouse as a signer with the role Spouse. ${remedy}${unconfirmed}`
-  return `Confirm the seller's marital status: ${state} may require the spouse of ${who} to sign (${cite}). ${remedy}${unconfirmed}`
+  const note = rule?.note ? ` ${rule.note}` : ""
+  if (married) return `The spouse of ${who} has not been added to sign${cite ? ` (${cite})` : " (the property's state is not recorded)"}. Add the spouse as a signer with the role Spouse. ${remedy}${note}${unconfirmed}`
+  return `Confirm the seller's marital status: ${state} may require the spouse of ${who} to sign (${cite}). ${remedy}${note}${unconfirmed}`
 }
 
 const nameKey = (n: string) => { const t = n.toLowerCase().replace(/[^a-z\s'-]/g, " ").trim().split(/\s+/); return `${t[0]} ${t[t.length - 1]}` }
@@ -198,7 +200,7 @@ export interface PartySigners {
   hold: string | null
   isCounter: boolean
   /** Set when a spouse has to sign: the rule and, when a record names them, the spouse. */
-  joinder: { state: string; trigger: JoinderTrigger | null; citation: string | null; verified: boolean; spouse: string | null } | null
+  joinder: { state: string; trigger: JoinderTrigger | null; citation: string | null; verified: boolean; spouse: string | null; spouseEmail: string | null; note: string | null } | null
 }
 
 /**
@@ -266,7 +268,7 @@ export async function partySigners(db: any, input: { brokerageId: string; offerI
     ? spousalJoinderHold({ state, sellers, signers: spouse ? [{ role: "spouse", email: "on-record", name: spouse }] : [], attestation: statement }) ?? (blankSpouse ? "The spouse's signature block on this paper is blank." : null)
     : blankSpouse ? "The spouse's signature block on this paper is blank." : null
   const joinder = seller && listing && (hold || (spouse && !spouseExempt(state, statement) && (rule || !state)))
-    ? { state, trigger: rule?.trigger ?? null, citation: rule?.citation ?? null, verified: rule?.verified ?? true, spouse: spouse ?? null }
+    ? { state, trigger: rule?.trigger ?? null, citation: rule?.citation ?? null, verified: rule?.verified ?? true, spouse: spouse ?? null, spouseEmail: statement?.spouse_email?.trim() || null, note: rule?.note ?? null }
     : null
   return { ok: true, required, signed, hold, joinder, isCounter: !!head.parent_offer_id }
 }

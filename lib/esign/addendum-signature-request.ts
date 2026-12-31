@@ -141,18 +141,7 @@ const DEFAULTS: Required<Omit<AddendumSignatureDeps, "now">> = {
   },
   recordExecuted: (svc, input) => recordContractTermsVersion(svc, input),
   readiness: async (svc, userId) => (await import("@/lib/compliance/agent-readiness-gate")).checkAgentTransactable(svc, userId),
-  documentUrl: async (svc, storageUrl) => {
-    // Wave 154 (lane 154M): the stored value is a `docref://` reference (or an older signed URL) — read by THE ONE PARSER
-    // (lib/storage/signed-doc-url.ts parseDocumentRef; the regex that lived here is retired onto it, and a legacy token is
-    // never reused). Minted AT USE, after the caller's gate: the e-sign provider fetches the file asynchronously, so the
-    // lifetime is the signer's ceiling (one hour) — never a persisted link.
-    const { parseDocumentRef, DOC_LINK_TTL_CEILING_SECONDS } = await import("@/lib/storage/signed-doc-url")
-    const ref = parseDocumentRef(storageUrl)
-    if (!ref) return /^https?:\/\//i.test(storageUrl) ? storageUrl : null
-    const { issueBucketObjectUrl } = await import("@/lib/storage/document-buckets")
-    const issued = await issueBucketObjectUrl(svc as never, { bucket: ref.bucket, objectPath: ref.path, ttlSeconds: DOC_LINK_TTL_CEILING_SECONDS })
-    return issued.ok ? issued.url : null
-  },
+  documentUrl: async (svc, storageUrl) => (await import("@/lib/storage/document-buckets")).signableDocumentUrl(svc as never, storageUrl),
   event: async (svc, brokerageId, input) => (await import("@/lib/events/lifecycle-event-core")).recordLifecycleEvent(svc, brokerageId, input as never, { dedupeWindowHours: null }),
   signal: async (input, svc) => (await import("@/lib/kernel/manager-signals")).publishManagerSignal(input, svc as never),
 }
@@ -177,7 +166,7 @@ interface SigningContext {
   /** The principal contact the request row hangs off (our client) — signature_requests.contact_id. */
   contactId: string | null
   document: { id: string; storageUrl: string | null; name: string } | null
-  routingBase: Pick<AddendumRoutingInput, "representedSides" | "principals" | "counterpartyAgents" | "attorneys" | "changedTermKeys" | "brokerApproval">
+  routingBase: Pick<AddendumRoutingInput, "representedSides" | "principals" | "counterpartyAgents" | "attorneys" | "changedTermKeys" | "brokerApproval" | "joinderHold">
 }
 
 type Fail = { ok: false; code: string; message: string }
@@ -228,6 +217,8 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
   let propertyAddress: string | null = null
   let rootMeta: Record<string, any> = {}
   let dealAgentIds: string[] = []
+  let listingId: string | null = null
+  let dealState = ""
 
   if (rootOfferId) {
     const { data: root, error } = await svc.from("offers").select("id, agent_id, contact_id, listing_id, property_address, metadata").eq("id", rootOfferId).eq("brokerage_id", brokerageId).maybeSingle()
@@ -235,6 +226,7 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
     rootMeta = ((root as any)?.metadata ?? {}) as Record<string, any>
     agentId = ((root as any)?.agent_id as string | null) ?? null
     propertyAddress = ((root as any)?.property_address as string | null) ?? null
+    listingId = ((root as any)?.listing_id as string | null) ?? null
     if (!transactionId && root) {
       // Before a transaction exists, the offer chain names the sides: our buyer (offers.contact_id) and — on an in-house listing —
       // the listing's seller; an OUTSIDE listing's seller is represented by the listing agent recorded on the offer.
@@ -258,10 +250,12 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
   }
 
   if (transactionId) {
-    const { data: tx, error } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id, buyer_contact_id, seller_contact_id, property_address").eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle()
+    const { data: tx, error } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id, buyer_contact_id, seller_contact_id, property_address, property_state, listing_id").eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle()
     if (error) return unreadable("The transaction", error.message)
     if (!tx) return fail("not_found", "The transaction this addendum changes is not on file for your account.")
     const t = tx as Record<string, any>
+    listingId = (t.listing_id as string | null) ?? listingId
+    dealState = String(t.property_state ?? "").trim().toUpperCase()
     agentId = (t.agent_id as string | null) ?? agentId
     const { agentsOnDeal } = await import("@/lib/transactions/role-guard")
     dealAgentIds = agentsOnDeal(t)
@@ -294,6 +288,25 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
     if (recorded) counterpartyAgents.push({ side: "seller", name: (rootMeta[OUTSIDE_LISTING_AGENT_NAME_KEY] as string | undefined) ?? null, email: recorded, verified })
   }
 
+  // THE SPOUSE WHO HAD TO JOIN THE CONTRACT JOINS WHAT CHANGES IT (wave 160, pilot A): the same recorded fact and rule as a send
+  // (lib/esign/dispatch-packet.ts), applied here so the plan, the approval and its fingerprint all carry the spouse.
+  let joinderHold: string | null = null
+  const sellers = principals.filter((p) => p.side === "seller")
+  if (sellers.length) {
+    if (!listingId) {
+      // no listing to read the rule or the recorded fact from: only a property state with no spouse rule lets it through
+      const { SPOUSAL_JOINDER_STATES } = await import("@/lib/compliance/signature-completeness")
+      if (!dealState || SPOUSAL_JOINDER_STATES[dealState]) joinderHold = `This contract is not linked to a listing, so whether the seller's spouse must sign${dealState ? ` under ${dealState} law` : ""} cannot be checked. Link the listing to the deal, then review the addendum again.`
+    } else {
+      const { withSpouseSigner, marriedSellerHold } = await import("@/lib/esign/dispatch-packet")
+      const joined = await withSpouseSigner(svc, { brokerageId, userId: "", teamId: null, transactionType: "purchase", listingId, propertyAddress: propertyAddress ?? "", signers: sellers.map((p) => ({ name: p.name ?? "", email: p.email ?? "", role: p.role })), documents: [] })
+      if (!joined.ok) return fail("unreadable", joined.error)
+      const spouse = joined.input.signers.find((s) => s.role === "spouse")
+      if (spouse) principals.push({ side: "seller", role: "spouse", name: spouse.name, email: spouse.email, source: "recorded" })
+      joinderHold = await marriedSellerHold(svc, joined.input)
+    }
+  }
+
   if (!transactionId && agentId) dealAgentIds = [agentId]
   let dealAgents: SigningContext["dealAgents"] = []
   if (dealAgentIds.length) {
@@ -322,7 +335,7 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
     ctx: {
       proposal, transactionId, rootOfferId, propertyAddress, agentId, agentUserId, dealAgents, contactId, document,
       routingBase: {
-        representedSides, principals, counterpartyAgents, attorneys, changedTermKeys: Object.keys(proposal.terms),
+        representedSides, principals, counterpartyAgents, attorneys, joinderHold, changedTermKeys: Object.keys(proposal.terms),
         brokerApproval: approval?.approved_by && approval.approved_at ? { approvedBy: approval.approved_by, approvedAt: approval.approved_at } : null,
       },
     },

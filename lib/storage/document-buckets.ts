@@ -59,7 +59,7 @@
 // The two never disagree by design: this roster is the RULE, the flag is state.
 
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { signedDocUrl, clampDocLinkTtl, toDocumentRef } from "./signed-doc-url"
+import { signedDocUrl, clampDocLinkTtl, toDocumentRef, parseDocumentRef, DOC_LINK_TTL_CEILING_SECONDS } from "./signed-doc-url"
 
 /**
  * Buckets whose objects are MEANT to be world-readable — marketing surfaces and
@@ -238,4 +238,16 @@ export async function issueBucketObjectUrl(
     }
   }
   return { ok: true, url: signed, kind: "signed", ttlSeconds }
+}
+
+/**
+ * A stored document reference as a link an e-sign provider can fetch, minted at use (call it only after the caller's gate). The
+ * stored value is a `docref://` reference or an older signed URL, read by the one parser; the lifetime is the signer's ceiling
+ * (one hour), never a persisted link. Used by the addendum send and the spouse's send.
+ */
+export async function signableDocumentUrl(svc: SupabaseClient<any, any, any>, storageUrl: string): Promise<string | null> {
+  const ref = parseDocumentRef(storageUrl)
+  if (!ref) return /^https?:\/\//i.test(storageUrl) ? storageUrl : null
+  const issued = await issueBucketObjectUrl(svc as never, { bucket: ref.bucket, objectPath: ref.path, ttlSeconds: DOC_LINK_TTL_CEILING_SECONDS })
+  return issued.ok ? issued.url : null
 }

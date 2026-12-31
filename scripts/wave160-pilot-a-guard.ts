@@ -633,10 +633,11 @@ async function section9() {
   await sec("9d Arkansas carries both triggers", async () => {
     const { SPOUSAL_JOINDER_STATES } = await load("lib/compliance/signature-completeness.ts")
     const ar = SPOUSAL_JOINDER_STATES.AR
-    check("dower decides, homestead is kept with its citation, both unverified", ar.trigger === "dower" && ar.also?.trigger === "homestead" && /18-12-403/.test(ar.also.citation) && /28-11-301/.test(ar.citation) && ar.verified === false, ar)
+    // RULE MOVED BY THE LEGAL LANE: verified 2026-12-30, cited §§ 18-12-402 and 18-12-403
+    check("dower decides, both statutes are cited as verified, with the source date and the acknowledgment note", ar.trigger === "dower" && ar.also?.trigger === "homestead" && /18-12-403/.test(ar.also.citation) && /18-12-402/.test(ar.citation) && ar.verified === true && /2026-12-30/.test(ar.read ?? "") && /does not satisfy/.test(ar.note ?? ""), ar)
     await setup("AR", { spouse_joinder: { fact: "married" } })
     const r = await send()
-    check("an Arkansas married seller is held, and 'not the homestead' is refused", !r.sent && /28-11-301 and Ark\. Code § 18-12-403/.test(r.error) && (await attest("not_homestead")).success === false, r)
+    check("an Arkansas married seller is held, and 'not the homestead' is refused", !r.sent && /18-12-402 and Ark\. Code § 18-12-403/.test(r.error) && /does not satisfy/.test(r.error) && (await attest("not_homestead")).success === false, r)
   })
 }
 
