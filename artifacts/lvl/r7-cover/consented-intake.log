@@ -1,0 +1,176 @@
+
+> vip-smart-real-estate-os@0.0.0 test:consented-intake
+> tsx scripts/consented-intake-guard.ts
+
+
+[1 — consented submission → CONTACT + consent record + enrichment + welcome + event + arbiter signal + ledger; NO lead]
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[captureContact] welcome video: welcome video for contact 0edfdbac-e6ab-4c9e-b3cf-ce6f7f178d9c has NO situational facts to work from (no type, timeline, market, persona, property type, budget or bed count on the row) — it will be a warm hello with nothing invented.
+[captureContact] welcome video: no welcome video for contact 0edfdbac-e6ab-4c9e-b3cf-ce6f7f178d9c: the assigned agent has no cloned voice / avatar on file. They set one up in Settings → Voice & Avatar; the welcome email and portal card ship without a video block rather than promising a recording that does not exist.
+[v0] Lead 00000000-0000-4000-8000-0000000d0a01 deactivated (preserved for audit; ISA released; enrollments closed; lead drafts superseded)
+  ✓ the intake succeeds and CREATES the contact
+  ✓ the contact is in the FORM OWNER's tenant, owned by the QR's agent, TCPA stamped with the exact wording
+  ✓ ONE consent row (consent_type tcpa, consented) carrying the wording hash + version
+  ✓ the scope: purposes = the wording's broad grant + what the form offered; channels = exactly what the wording names
+  ✓ the evidence pointer, source url, capture time, idempotency key and person ride the row
+  ✓ Customer 360 enrichment STARTED — the survivor's own lead_enrichment_queue row (pending) and the result says so
+  ✓ the welcome ran through the survivor (ensureClientWelcome, 146C) for the new contact
+  ✓ emitKernelEvent(contact_consented_intake) — auditOnly, with the consent ids, purposes and channels
+  ✓ the arbiter's desk is told: data_steward → ai_isa contact_consented_intake on the governed bus
+  ✓ the ACTION LEDGER row: contact.consented_intake.record executed, provider_ref = the contact, keyed on the C8 key
+  ✓ the signal type is catalogued (test:signal-integrity's orphan rule)
+  ✓ NO lead row was created for a consented identifiable person
+  ✓ POSITIVE CONTROL — the lead finder sees the seeded lead (a broken finder and a clean run would both read zero)
+
+[2 — the same-person open LEAD is closed onto the contact; the C2 boundary refuses it as a lead]
+  ✓ leads.contact_id stamped with the contact (history-carry, the one link writer) and the lead deactivated
+  ✓ lead-domain-boundary: the lead is no longer in the lead domain — communication continues on the CONTACT
+  ✓ POSITIVE CONTROL — an open lead (no contact_id) IS in the lead domain
+
+[3 — replay: the same submission again re-reads, never re-acts]
+  ✓ replay: ok, replay=true, the SAME contact and the same consent row id
+  ✓ nothing re-written: no second contact, consent row, signal, welcome or ledger row
+
+[4 — duplicate submission at a new moment → the SAME contact]
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+  ✓ a second submission by the same person merges onto the SAME contact (no new contact row)
+  ✓ it is a NEW consent event (they consented again — truthful), with a different idempotency key
+
+[5 — cross-tenant: a form owned by tenant B never creates a contact in tenant A]
+  ✓ refused cross_tenant_form, nothing written
+  ✓ a form that does not exist refuses (form_not_found) — fail closed
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-b1
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-b1
+[captureContact] welcome video: welcome video for contact 22d87605-7482-4cf9-b1ff-5b1cb4a6c520 has NO situational facts to work from (no type, timeline, market, persona, property type, budget or bed count on the row) — it will be a warm hello with nothing invented.
+[captureContact] welcome video: no welcome video for contact 22d87605-7482-4cf9-b1ff-5b1cb4a6c520: the assigned agent has no cloned voice / avatar on file. They set one up in Settings → Voice & Avatar; the welcome email and portal card ship without a video block rather than promising a recording that does not exist.
+  ✓ POSITIVE CONTROL — the SAME door with B's own form creates the contact in B
+
+[6 — not identifiable → refused, routed to the raw pipeline]
+  ✓ no name → not_identifiable, route raw_pipeline; no email and no phone → the same; nothing written
+
+[7 — the consent-scope answer: "may I text this person about equity?" from the record alone]
+  ✓ YES — the newest consent names sms and its broad real-estate grant covers equity_review; the answer cites the row
+  ✓ NO for direct mail — the wording never named it (channel_not_named, nothing inferred)
+  ✓ a NARROW consent (home_valuation) does not cover equity_review — purpose_not_covered, citing the row
+  ✓ …but it covers home_valuation itself
+  ✓ POSITIVE CONTROL — two consents written back-to-back never share a created_at (strictly monotonic stamps), and the scope reader puts the later one first
+  ✓ …so the newest (valuation-only) consent decides even when the one before it was broader: market_updates is purpose_not_covered now
+  ✓ a later preference change REFERENCES the consent it changes (supersedes_id → the newest earlier tcpa row)
+  ✓ after the withdrawal the answer is NO (withdrawn), citing the opt-out row
+  ✓ a channel opt-out on the contact withdraws whatever a row says (email_unsubscribed → channel_opt_out)
+  ✓ an unreadable record answers `unreadable`, never `no consent` (fail closed)
+  ✓ wording is read literally: 'communications' names no channel; 'calls, texts' names voice + sms
+[require-contact-consent] m889 consent SCOPE columns absent — the legacy row is written, the scope is NOT recorded: column "consent_text_hash" of relation "contact_consent_events" does not exist
+  ✓ before m889 is applied the consent STILL lands (legacy row) and says the scope was not stored (scopeStored false)
+
+[8 — ruling 2: ingestion keeps protected attributes; the purpose-gated research reader, evidenced both ways]
+  ✓ ingestion stores protected attributes on the contact columns (no ingestion-time drop)
+  ✓ POSITIVE CONTROL — the classifier sees gender / marital_status as protected and city as not
+  ✓ an AD-AUDIENCE reader is REFUSED (prohibited_purpose) even as a broker — and the refusal is EVIDENCED on the ledger
+  ✓ a RESEARCH reader (compliance_officer) SUCCEEDS — and the read is EVIDENCED (executed)
+  ✓ each attribute travels in its ENVELOPE { provenance, confidence, freshness, data_rights, purposes, access_class }
+  ✓ the segregated research row comes back VENDOR-MODELED with its class and provider rights; city (not protected) is not read
+  ✓ the ledger carries field NAMES / purposes only — never a value
+  ✓ R3 — team_lead / agent are not refused for their ROLE (only their scope binds them); an unknown purpose → unknown_purpose; steering → prohibited even for platform staff
+  ✓ the subject's right-to-know export (data_subject_request) is admitted for the tenant-admin roster
+  ✓ another tenant reads nothing (not_in_tenant)
+  ✓ R3 — the research-reader roster is DERIVED by named addition from TENANT_ADMIN_USER_TYPES (+ agent, support, tc), never retyped
+
+[9 — census (stripped source) + m889 agrees with the code]
+  ✓ the merged twin (/api/widget/intake) writes NO contact row and NO consent row of its own — C8 is its upsert
+  ✓ POSITIVE CONTROL — the own-upsert finder sees a contacts insert and a consent insert
+  ✓ every migrated consented door calls the C8 entry and no longer calls captureContact directly (8 doors)
+  ✓ POSITIVE CONTROL — the door finder sees a direct captureContact( call
+  ✓ the two formerly-legacy-upsert doors ride C8 and write no consent row or contact row of their own
+  ✓ POSITIVE CONTROL — the consent-insert finder sees one
+  ✓ the embed door claims no consent without the C15 submission (its fallback grant is given:false, text:null)
+  ✓ the arbiter's read carries the consent scope (customer-360 → consentScopeFor + answerConsentQuestion)
+  ✓ no ads / audience / dispatch module reaches the research reader (90 files scanned)
+  ✓ POSITIVE CONTROL — the reach finder sees an import and a call; a comment is not one
+  ✓ m889 line 1 is the lane stamp OR the applied stamp (the rule, not the waypoint)
+  ✓ m889's purposes CHECK lists exactly CONSENT_PURPOSES
+  ✓ m889's channels CHECK lists exactly CONSENT_CHANNELS
+  ✓ m889 adds the tenant idempotency unique index and the supersedes pointer
+
+[10 — WAVE 147 lane 147Z: the AI ISA ACTS on contact_consented_intake — consent record → arbiter → ONE C14 completion]
+  ✓ the handler is REGISTERED (ai_isa:contact_consented_intake) and the registry row says handled by ai_isa (was feed_only)
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[captureContact] welcome video: welcome video for contact b6f9d1cf-9e0c-4981-8e0a-7c2fbb0ae25c has NO situational facts to work from (no type, timeline, market, persona, property type, budget or bed count on the row) — it will be a warm hello with nothing invented.
+[captureContact] welcome video: no welcome video for contact b6f9d1cf-9e0c-4981-8e0a-7c2fbb0ae25c: the assigned agent has no cloned voice / avatar on file. They set one up in Settings → Voice & Avatar; the welcome email and portal card ship without a video block rather than promising a recording that does not exist.
+[v0] Lead 00000000-0000-4000-8000-0000000d0a01 deactivated (preserved for audit; ISA released; enrollments closed; lead drafts superseded)
+[completion-tracking] durable check not scheduled for 30436cba-8327-4482-b4d1-bc69aff5d3ac (the decision is recorded in the same call) — the cron net reconciles it
+  ✓ the consent RECORD answers the channel questions from the record alone (the QR wording names texts, calls and email)
+  ✓ the contact is handed to the follow-up arbiter NOW through the ONE governed engagement (engageContact, reason brokerage_rule)
+  ✓ ONE C14 completion, owned by ai_isa, CLOSED on the decision — the planner's hold after the welcome IS the decision (never a second hello)
+  ✓ the same intake handled again → the SAME completion (idempotent on the intake's own key), not a second
+  ✓ POSITIVE CONTROL — the completion finder sees the row it counts (a broken finder and no completion would both read zero)
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[captureContact] welcome video: welcome video for contact cf3cad59-4dd1-4132-bbce-e566ae3c67f2 has NO situational facts to work from (no type, timeline, market, persona, property type, budget or bed count on the row) — it will be a warm hello with nothing invented.
+[captureContact] welcome video: no welcome video for contact cf3cad59-4dd1-4132-bbce-e566ae3c67f2: the assigned agent has no cloned voice / avatar on file. They set one up in Settings → Voice & Avatar; the welcome email and portal card ship without a video block rather than promising a recording that does not exist.
+[v0] Lead 00000000-0000-4000-8000-0000000d0a01 deactivated (preserved for audit; ISA released; enrollments closed; lead drafts superseded)
+[completion-tracking] durable check not scheduled for 8291d23a-67dc-4224-b3cc-339e72dd4984 (the decision is recorded in the same call) — the cron net reconciles it
+[completion-tracking] durable check not scheduled for 8291d23a-67dc-4224-b3cc-339e72dd4984 (no Vercel Workflow runtime in this process — the cron net reconciles this completion) — the cron net reconciles it
+  ✓ a PERSON's answer keeps the completion OPEN at awaiting_human (the agent's completed task closes it; a stall bells them)
+  ✓ FAIL CLOSED: an unreadable consent record engages NOTHING and says so (nobody checked never reads as allowed)
+
+[owner 2026-12-21 — a lead who fills out a form is closed onto the contact: every email, both phones, either side]
+  ✓ FIXTURE IS LIVE-TRUE: phone_digits keeps the leading 1, exactly as the live generated column does
+  ✓ email: case-insensitive, the underscore escaped (JaneXDoe is NOT matched), the other tenant and a converted lead excluded
+  ✓ phone: a lead stored as +1 (555) 010-2233 (11 digits) IS closed by a 10-digit form phone
+  ✓ phone: the LEAD's second phone matches (both phones count when both are listed)
+  ✓ phone: every phone on the CONTACT is tried (its primary and its secondary)
+  ✓ CONTROL: no usable email or phone matches nothing and reads nothing as a match
+  ✓ FAIL CLOSED: a refused read closes nothing and SAYS so (never a silent empty)
+
+[Dec 22 — household regression: the form closes the submitter's lead, never the household member's]
+  ✓ REGRESSION CONTROL — the OLD phone-only closure would close the household member: the candidate finder returns BOTH leads
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[captureContact] welcome video: welcome video for contact bb48445a-708d-4b71-89ba-3933eb59667d has NO situational facts to work from (no type, timeline, market, persona, property type, budget or bed count on the row) — it will be a warm hello with nothing invented.
+[captureContact] welcome video: no welcome video for contact bb48445a-708d-4b71-89ba-3933eb59667d: the assigned agent has no cloned voice / avatar on file. They set one up in Settings → Voice & Avatar; the welcome email and portal card ship without a video block rather than promising a recording that does not exist.
+[v0] Lead 66666666-6666-4666-8666-666666666666 deactivated (preserved for audit; ISA released; enrollments closed; lead drafts superseded)
+  ✓ IR-04 the household member's lead (shared phone, another name + email) stays OPEN and untouched — never closed onto Jane
+  ✓ IR-02 the submitter's own lead (same full name + same phone, a DIFFERENT email) IS closed onto the contact — the alternate-email match kept
+  ✓ …and BOTH of the closed lead's phones are carried (its second phone fills the contact's empty slot)
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+  ✓ a second submission (a new moment) closes nothing more and creates no second contact (the person is a MATCH now)
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[captureContact] welcome video: welcome video for contact 1533e60f-5764-4bc4-9a57-bb569d92adc3 has NO situational facts to work from (no type, timeline, market, persona, property type, budget or bed count on the row) — it will be a warm hello with nothing invented.
+[captureContact] welcome video: no welcome video for contact 1533e60f-5764-4bc4-9a57-bb569d92adc3: the assigned agent has no cloned voice / avatar on file. They set one up in Settings → Voice & Avatar; the welcome email and portal card ship without a video block rather than promising a recording that does not exist.
+[v0] Lead 00000000-0000-4000-8000-0000000d0a01 deactivated (preserved for audit; ISA released; enrollments closed; lead drafts superseded)
+  ✓ IR-05 a lead sharing the EMAIL under a conflicting first name is AMBIGUOUS — never closed; Jane's own lead still is
+  ✓ …the possible duplicate is LINKED for review on the contact (ids only) and the Data Steward is told on the bus
+  ✓ IR-L1 the review never carries the other person's details (no name, email or phone of the candidate in message or payload)
+[NotificationEngine] Resolved 1 recipients
+[NotificationEngine] Created notification for user u-a1
+[queueContactEnrichmentAndScore] the enrichment queue row landed; the immediate score did not (contact read refused: permission denied (proof refusal))
+[captureContact] welcome video: welcome video for contact fac4ee27-b44f-42c5-83c3-38cb4b7c5b16 has NO situational facts to work from (no type, timeline, market, persona, property type, budget or bed count on the row) — it will be a warm hello with nothing invented.
+[captureContact] welcome video: no welcome video for contact fac4ee27-b44f-42c5-83c3-38cb4b7c5b16: the assigned agent has no cloned voice / avatar on file. They set one up in Settings → Voice & Avatar; the welcome email and portal card ship without a video block rather than promising a recording that does not exist.
+[captureContact] identity unresolved — contact fac4ee27-b44f-42c5-83c3-38cb4b7c5b16 created, nothing merged: Contact dedupe read (email) refused — nothing was created: permission denied (proof refusal)
+  ✓ IR-X1 a refused dedupe read → the contact is CREATED and recorded `unresolved` (never 'no match', never 'confirmed')
+  ✓ IR-X1 …and NO lead is closed on an unresolved identity (the same-person lead waits for the retried check)
+  ✓ CONTROL — a caller that did not opt in keeps the fail-closed throw (an import row is counted failed and kept for retry)
+
+RESULT: 87 passed, 0 failed
