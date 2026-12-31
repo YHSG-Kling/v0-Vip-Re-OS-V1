@@ -201,7 +201,7 @@ async function logoBehaviour() {
     if (request === "server-only") return {}
     if (/lib\/platform\/acting-context(\.ts)?$/.test(request)) return { resolveActingContext: async () => (globalThis as any).__actor, READ_ONLY_ACTING_ERROR: "read only" }
     if (/lib\/supabase\/server(\.ts)?$/.test(request)) return { createClient: async () => client, createServerClient: async () => client }
-    if (request === "@/components/branding/logo-held") return load.call(this, join(process.cwd(), "components/branding/logo-held.tsx"), ...rest)
+    if (request === "@/components/branding/logo-held") return load.call(this, join(process.cwd(), "app/components/branding/logo-held.tsx"), ...rest) // FIXTURE MOVED (integration): the component moved to where the @/components alias resolves
     if (/lib\/supabase\/service(\.ts)?$/.test(request)) return { createServiceClient: () => client }
     // Paid egress stand-ins: nothing in this section reaches a provider, a ledger or a bucket.
     const stub = (over: Record<string, unknown>) => ({ ...(load.call(this, request, ...rest) as object), ...over })
@@ -270,7 +270,7 @@ async function logoBehaviour() {
   }
   // PUBLIC PAGES, DRIVEN: each page function is called with no logo on file (held) and with one (served).
   ;(globalThis as any).React = req("react")
-  const { LogoHeld } = req("../components/branding/logo-held") as typeof import("../components/branding/logo-held")
+  const { LogoHeld } = req("../app/components/branding/logo-held") as typeof import("../app/components/branding/logo-held")
   const EV = "11111111-1111-4111-8111-111111111111"
   const site = (logo: string | null) => ({
     brokerages: [{ id: "b1", name: "Fictional Realty", slug: "fictional", logo_url: logo, status: "active", deleted_at: null }],

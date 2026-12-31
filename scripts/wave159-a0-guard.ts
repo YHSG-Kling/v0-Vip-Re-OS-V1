@@ -1805,7 +1805,10 @@ async function main() {
   // DERIVED: the judged lines must be every `.from(` in the stripped source, so a read the finder cannot parse fails the check.
   const fromLines = (src: string) => src.split("\n").filter((l) => /\.from\(\s*["']\w+["']\s*\)/.test(l))
   const allFroms = (src: string) => (src.match(/\.from\(/g) ?? []).length
-  const unpinned = (src: string) => fromLines(src).filter((l) => !/\.eq\(\s*["']brokerage_id["']/.test(l))
+  // WORDING MOVED (LP2): the brokerages table's tenant key is its own id, so the tenant's own row pinned by the session's
+  // brokerageId is pinned. Any other table, or any other id, is still a finding.
+  const unpinned = (src: string) => fromLines(src).filter((l) => !/\.eq\(\s*["']brokerage_id["']/.test(l) && !/\.from\("brokerages"\)[^\n]*\.eq\("id", viewer\.brokerageId\)/.test(l))
+  check("POSITIVE CONTROL — a brokerages row read by any other id is still unpinned", unpinned(`await svc.from("brokerages").select("name").eq("id", input.brokerageId)`).length === 1)
   check(`every service read in lib/auth/agent-work-oversight.ts is pinned to the SESSION tenant (${fromLines(ov).length} judged of ${allFroms(ov)} .from( calls)`,
     fromLines(ov).length > 0 && fromLines(ov).length === allFroms(ov) && unpinned(ov).length === 0, { unpinned: unpinned(ov), judged: fromLines(ov).length, all: allFroms(ov) })
   check("POSITIVE CONTROL — the pin finder recognises an unpinned read", unpinned(`const r = await svc.from("agents").select("id").eq("id", agentId).maybeSingle()`).length === 1)

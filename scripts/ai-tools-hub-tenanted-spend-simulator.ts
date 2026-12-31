@@ -761,10 +761,13 @@ function constructLayer(): void {
   // tokens the tenant is never billed for.
   {
     const overage = code(F.overage)
-    check("usage_counters is the canon the overage invoice is derived from",
-      /\.from\("usage_counters"\)/.test(overage) &&
-        /Math\.max\(0, usedTokens - includedTokens\)/.test(overage) &&
-        !/ai_tool_usage/.test(overage))
+    // RULE MOVED BY THE OWNER (CLAUDE.md §5: ai_tool_usage is the cost ledger and feeds the overage projection) — F7 derives
+    // AI-token overage from that ledger (one tenant-pinned read, lib/usage/period.ts); video minutes stay on usage_counters.
+    const ledgerRead = code("lib/usage/period.ts")
+    const invoiceFromLedger = (inv: string, led: string) => /readAITokenLedger\(svc, brokerageId, periodStartIso, periodEndIso\)/.test(inv) && /usedTokens = sumAITokens\(ledger\.rows\)/.test(inv) &&
+      /Math\.max\(0, usedTokens - includedTokens\)/.test(inv) && /\.from\("ai_tool_usage"\)[\s\S]{0,200}\.eq\("brokerage_id", brokerageId\)/.test(led)
+    check("the AI-token overage invoice is derived from the cost ledger, pinned to the tenant", invoiceFromLedger(overage, ledgerRead))
+    check("[control] an invoice that stops reading the ledger is refused", !invoiceFromLedger(overage.replace("usedTokens = sumAITokens(ledger.rows)", "usedTokens = Number(counter.value)"), ledgerRead))
   }
 
   // F2 — the served model is carried, not named locally.
