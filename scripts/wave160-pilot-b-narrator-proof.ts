@@ -14,7 +14,12 @@ import { fileURLToPath } from "node:url"
 import { buildCaptionPlan } from "../lib/video/caption-plan"
 
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..")
-const IDS = (process.env.W160_PB_IDS ?? "MarketUpdateReel,TestimonialReel,NeighborhoodSpotlightReel,ExplainerAnimReel,AgentExplainerReel,EquityReportReel,ComingSoonReel,PartnersMeetingReel").split(",")
+// W160_PB_LABEL=1: every composition that can show a generated presenter, three ways: the clip with no presenter staged,
+// a stock presenter, and real footage (the agent's photo, no clip).
+const LABEL = process.env.W160_PB_LABEL === "1"
+const IDS = (process.env.W160_PB_IDS ?? (LABEL
+  ? "AgentExplainerReel,AgentTalkingHeadReel,BuyerConsultationSlide,ComingSoonReel,EquityReportReel,ExplainerAnimReel,ListingPresentationSlide,ListingSectionReel,MarketUpdateReel,NeighborhoodSpotlightReel,PartnersMeetingReel,TeammateExplainerReel,TestimonialReel"
+  : "MarketUpdateReel,TestimonialReel,NeighborhoodSpotlightReel,ExplainerAnimReel,AgentExplainerReel,EquityReportReel,ComingSoonReel,PartnersMeetingReel")).split(",")
 const SCRIPT = "Homes in Sampleton took twenty four days to sell last month, and there are one hundred thirty six listed right now."
 
 async function main() {
@@ -35,8 +40,9 @@ async function main() {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r))
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/presenter.webm`
   const serveUrl = await bundle({ entryPoint: join(ROOT, "remotion/index.ts"), outDir: join(out, "bundle") })
-  for (const id of IDS) for (const placement of ["vertical_9x16", "square_1x1", "landscape_16x9"]) for (const keyed of id === "MarketUpdateReel" ? [true, false] : [true]) {
-    const inputProps: Record<string, unknown> = { placement, measureSafeArea: true, avatarVideoUrl: url, avatarVideoTransparent: keyed, avatarDurationSeconds: 24, agentName: "Jordan Ellis (Sample)" }
+  for (const id of IDS) for (const placement of ["vertical_9x16", "square_1x1", "landscape_16x9"]) for (const variant of LABEL ? (placement === "vertical_9x16" ? ["unstated", "stock", "real", "unplaced"] : ["unstated", "stock", "real"]) : id === "MarketUpdateReel" ? ["keyed", "ring"] : ["keyed"]) {
+    const keyed = variant !== "ring"
+    const inputProps: Record<string, unknown> = { placement, measureSafeArea: true, avatarVideoUrl: url, avatarVideoTransparent: keyed, avatarDurationSeconds: 24, agentName: "Jordan Ellis (Sample)", ...(variant === "unplaced" ? { placement: undefined } : {}), ...(variant === "stock" ? { presenter: { mode: "ai_stock" } } : {}), ...(variant === "real" ? { avatarVideoUrl: null, agentPhotoUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=" } : {}) }
     const base = await selectComposition({ serveUrl, id, inputProps, browserExecutable })
     inputProps.captionsCues = buildCaptionPlan(SCRIPT, base.durationInFrames, base.fps, { maxWordsPerCue: 6, phrases: true }).cues
     const composition = await selectComposition({ serveUrl, id, inputProps, browserExecutable })
@@ -51,8 +57,8 @@ async function main() {
     const pixel = (x: number, y: number) => [...execFileSync("ffmpeg", ["-v", "error", "-i", png, "-vf", `crop=1:1:${Math.round(x)}:${Math.round(y)},format=rgb24`, "-f", "rawvideo", "-"])]
     const behind = narrator ? pixel(narrator.left * composition.width + 6, narrator.top * composition.height + 6) : null
     const figure = narrator ? pixel((narrator.left + narrator.right) / 2 * composition.width, narrator.bottom * composition.height - (narrator.bottom - narrator.top) * composition.height * 0.2) : null
-    if (keep) copyFileSync(png, join(keep, `${id}-${placement}${keyed ? "-keyed" : ""}.png`))
-    process.stdout.write(`PIP ${JSON.stringify({ id, placement, keyed, width: composition.width, height: composition.height, narrator, boxes, behind, figure })}\n`)
+    if (keep) copyFileSync(png, join(keep, `${id}-${placement}${LABEL ? `-${variant}` : keyed ? "-keyed" : ""}.png`))
+    process.stdout.write(`PIP ${JSON.stringify({ id, placement, variant, keyed, width: composition.width, height: composition.height, narrator, boxes, behind, figure })}\n`)
   }
   server.close()
   rmSync(out, { recursive: true, force: true })
