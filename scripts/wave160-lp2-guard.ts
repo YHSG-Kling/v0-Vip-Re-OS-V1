@@ -830,6 +830,185 @@ async function main() {
   check("8g m1408 is recorded as applied, with its date", /Holds today: m1408 is applied \(ledger `20261216041812`, 2026-12-16\)/.test(row(packet, "MP-4")))
   check("8 CONTROL the row finder returns nothing for a row that is not there", row(packet, "MP-99") === "")
 
+  section("10 — refunds: a chosen paid invoice by credit note, booked once (legal r3e; SIMULATED, stubbed Stripe)")
+  // OWNER (2026-12-31): "yes add a refund button inside the OS as we have coupon creation trials, etc." The staff door refunds a
+  // CHOSEN paid invoice as a Stripe credit note; the webhook books refunds made in Stripe; both meet on one row per refund.
+  {
+    const C1 = "cus_alpha", C2 = "cus_beta"
+    const refundStripe = () => {
+      const st: any = { invoices: {} as Record<string, any>, notes: [] as any[], refunds: {} as Record<string, any>, charges: {} as Record<string, any>, keys: [] as string[], params: [] as any[], created: 0, byKey: {} as Record<string, any> }
+      let n = 0
+      const addInvoice = (id: string, customer: string, paid: number) => {
+        const pi = `pi_${id}`
+        st.invoices[id] = { id, number: `NO-${id}`, customer, status: "paid", amount_paid: paid, post_payment_credit_notes_amount: 0, created: 1, currency: "usd", pi }
+        st.charges[`ch_${id}`] = { id: `ch_${id}`, object: "charge", customer, payment_intent: pi, amount: paid, amount_refunded: 0 }
+      }
+      const makeRefund = (invoiceId: string, amount: number, status = "succeeded") => {
+        const inv = st.invoices[invoiceId], ch = st.charges[`ch_${invoiceId}`], id = `re_${++n}`
+        st.refunds[id] = { id, object: "refund", amount, currency: "usd", charge: ch.id, payment_intent: inv.pi, status, failure_reason: status === "failed" ? "expired_or_canceled_card" : null }
+        if (status !== "failed" && status !== "canceled") ch.amount_refunded += amount
+        return st.refunds[id]
+      }
+      const client = {
+        invoices: {
+          retrieve: async (id: string) => { const i = st.invoices[id]; if (!i) throw Object.assign(new Error("No such invoice"), { code: "resource_missing" }); return { ...i } },
+          list: async (p: any) => ({ data: Object.values(st.invoices).filter((i: any) => i.customer === p.customer && i.status === p.status).map((i: any) => ({ ...i })) }),
+        },
+        creditNotes: {
+          list: async (p: any) => ({ data: st.notes.filter((c: any) => c.invoice === p.invoice) }),
+          create: async (p: any, o: any) => {
+            st.keys.push(o?.idempotencyKey ?? null); st.params.push(p)
+            if (o?.idempotencyKey && st.byKey[o.idempotencyKey]) return st.byKey[o.idempotencyKey]
+            const inv = st.invoices[p.invoice]
+            st.created++
+            const r = makeRefund(inv.id, p.refund_amount)
+            inv.post_payment_credit_notes_amount += p.amount
+            const cn = { id: `cn_${st.created}`, object: "credit_note", invoice: inv.id, customer: inv.customer, currency: "usd", amount: p.amount, post_payment_amount: p.amount, out_of_band_amount: null, status: "issued", metadata: p.metadata, refunds: [{ refund: r.id, amount_refunded: p.refund_amount, type: "refund" }] }
+            st.notes.push(cn)
+            if (o?.idempotencyKey) st.byKey[o.idempotencyKey] = cn
+            return cn
+          },
+        },
+        refunds: { retrieve: async (id: string) => ({ ...st.refunds[id] }), list: async (p: any) => ({ data: Object.values(st.refunds).filter((r: any) => r.charge === p.charge) }) },
+        charges: { retrieve: async (id: string) => ({ ...st.charges[id] }) },
+        invoicePayments: {
+          list: async (p: any) => {
+            const inv = p.invoice ? st.invoices[p.invoice] : Object.values(st.invoices).find((x: any) => x.pi === p.payment?.payment_intent)
+            return { data: inv ? [{ invoice: inv.id, payment: { type: "payment_intent", payment_intent: inv.pi }, status: "paid" }] : [] }
+          },
+        },
+        paymentIntents: { retrieve: async (pi: string) => { const inv: any = Object.values(st.invoices).find((x: any) => x.pi === pi); return { id: pi, latest_charge: inv ? { ...st.charges[`ch_${inv.id}`] } : null } } },
+      }
+      return { st, client, addInvoice, makeRefund }
+    }
+    const subs = [{ id: S1, brokerage_id: B1, stripe_customer_id: C1, stripe_subscription_id: "sub_a" }, { id: S2, brokerage_id: B2, stripe_customer_id: C2, stripe_subscription_id: "sub_b" }]
+    const inv = (id: string, b: string, amount: number) => ({ id: `bi_${id}`, brokerage_id: b, stripe_invoice_id: id, amount_cents: amount, status: "paid", refunded_cents: 0 })
+    const w = world({ subscriptions: subs, billing_refunds: [], billing_invoices: [inv("in_a1", B1, 10000), inv("in_a2", B1, 5000), inv("in_a3", B1, 4000), inv("in_a4", B1, 6000), inv("in_a5", B1, 3000), inv("in_b1", B2, 7000)] })
+    const R = refundStripe()
+    for (const [id, c, amt] of [["in_a1", C1, 10000], ["in_a2", C1, 5000], ["in_a3", C1, 4000], ["in_a4", C1, 6000], ["in_a5", C1, 3000], ["in_b1", C2, 7000]] as const) R.addInvoice(id, c, amt)
+    const refundIt = (a: any) => ops.stripeRefundInvoiceByCreditNote({ brokerageId: B1, customerId: C1, ...a }, { client: R.client })
+    const book = (input: any) => quiet(() => ops.recordStripeRefund(w, input, { client: R.client, notify: notifyStaff }))
+    const rows = (): Row[] => w.tables.billing_refunds ?? []
+    const net = (id: string) => (w.tables.billing_invoices ?? []).find((r: Row) => r.stripe_invoice_id === id)?.refunded_cents
+    const ev = (type: string, object: any) => ({ type, data: { object } })
+
+    // 10a FULL
+    const full = await refundIt({ invoiceId: "in_a1", amountCents: null, requestId: "req-full-0001" })
+    const fullBook: any = await book({ brokerageId: B1, creditNote: full.creditNote, source: "staff_button" })
+    check("10a FULL refund: the chosen invoice is credited in full by ONE credit note with refund_amount; one refund row keyed on the refund id (staff_button, succeeded); the invoice row's net is the whole amount",
+      full.applied && full.creditNote?.amount === 10000 && R.st.params[0]?.refund_amount === 10000 && R.st.params[0]?.invoice === "in_a1" && R.st.created === 1 && rows().length === 1 && rows()[0].stripe_key === "re_1" && rows()[0].status === "succeeded"
+      && rows()[0].source === "staff_button" && rows()[0].stripe_invoice_id === "in_a1" && rows()[0].stripe_credit_note_id === "cn_1" && net("in_a1") === 10000 && fullBook.refused?.length === 0, { full: full.error, rows: rows(), fullBook })
+    const again = await refundIt({ invoiceId: "in_a1", amountCents: null, requestId: "req-full-0002" })
+    check("10a CONTROL a second refund of that invoice is refused (nothing is left) and Stripe is not asked to make one", !again.applied && /Nothing is left to refund/.test(again.error ?? "") && R.st.keys.length === 1, again)
+
+    // 10b PARTIAL, and the refundable ceiling
+    const part = await refundIt({ invoiceId: "in_a2", amountCents: 3000, requestId: "req-part-0001" })
+    await book({ brokerageId: B1, creditNote: part.creditNote, source: "staff_button" })
+    check("10b PARTIAL refund of $30.00 of a $50.00 invoice: one credit note of 3000, booked, the net 3000, $20.00 left", part.applied && part.creditNote?.amount === 3000 && R.st.params.at(-1)?.refund_amount === 3000 && part.remainingCents === 2000 && net("in_a2") === 3000, part)
+    const keysBefore = R.st.keys.length
+    const over = await refundIt({ invoiceId: "in_a2", amountCents: 2500, requestId: "req-part-0002" })
+    check("10b an amount above what is still refundable is refused before Stripe is asked, naming the figure left", !over.applied && /more than the \$20\.00 still refundable/.test(over.error ?? "") && R.st.keys.length === keysBefore, over)
+    const rest = await refundIt({ invoiceId: "in_a2", amountCents: 2000, requestId: "req-part-0003" })
+    await book({ brokerageId: B1, creditNote: rest.creditNote, source: "staff_button" })
+    check("10b CONTROL the exact remainder is allowed, and the net is then the whole invoice", rest.applied && net("in_a2") === 5000, rest.error)
+    R.makeRefund("in_a3", 1000) // a refund made on the charge in the Stripe Dashboard, outside any credit note
+    const past = await refundIt({ invoiceId: "in_a3", amountCents: 3500, requestId: "req-dash-0001" })
+    const within = await refundIt({ invoiceId: "in_a3", amountCents: 3000, requestId: "req-dash-0002" })
+    check("10b a refund made on the charge outside a credit note counts against what is left ($30.00 of $40.00); CONTROL the $30.00 is allowed",
+      !past.applied && /\$30\.00 still refundable/.test(past.error ?? "") && within.applied, { past: past.error, within: within.error })
+
+    // 10c ONE request id → ONE refund (a double click)
+    const createdBefore = R.st.created
+    const [d1, d2] = await Promise.all([refundIt({ invoiceId: "in_a4", amountCents: 1000, requestId: "req-dbl-00001" }), refundIt({ invoiceId: "in_a4", amountCents: 1000, requestId: "req-dbl-00001" })])
+    await book({ brokerageId: B1, creditNote: d1.creditNote, source: "staff_button" }); await book({ brokerageId: B1, creditNote: d2.creditNote, source: "staff_button" })
+    const a4Rows = rows().filter((r) => r.stripe_invoice_id === "in_a4")
+    check("10c a double click (the same request id twice) sends one idempotency key and makes ONE credit note and ONE booked row; the net counts it once",
+      d1.applied && d2.applied && d1.idempotencyKey === d2.idempotencyKey && d1.creditNote?.id === d2.creditNote?.id && R.st.created === createdBefore + 1 && a4Rows.length === 1 && net("in_a4") === 1000, { d1: d1.idempotencyKey, d2: d2.idempotencyKey, a4Rows })
+    const d3 = await refundIt({ invoiceId: "in_a4", amountCents: 1000, requestId: "req-dbl-00002" })
+    check("10c CONTROL a new refund form (another request id) is another key and another refund", d3.applied && d3.idempotencyKey !== d1.idempotencyKey && R.st.created === createdBefore + 2, d3.idempotencyKey)
+
+    // 10d the button's refund, then the webhook's arrival: ONE row
+    const cn1 = R.st.notes.find((c: any) => c.id === "cn_1")
+    for (const e of [ev("credit_note.created", cn1), ev("refund.created", R.st.refunds.re_1), ev("refund.updated", R.st.refunds.re_1), ev("charge.refunded", R.st.charges.ch_in_a1)]) await book({ brokerageId: B1, event: e })
+    const re1 = rows().filter((r) => r.stripe_key === "re_1")
+    check("10d the button refunds, then credit_note.created, refund.created, refund.updated and charge.refunded arrive: still ONE row for the refund, still marked staff_button, the net unchanged",
+      re1.length === 1 && re1[0].source === "staff_button" && re1[0].stripe_credit_note_id === "cn_1" && re1[0].stripe_charge_id === "ch_in_a1" && net("in_a1") === 10000, re1)
+    const dash = Object.values(R.st.refunds).find((r: any) => r.charge === "ch_in_a3" && !R.st.notes.some((c: any) => c.refunds.some((x: any) => x.refund === r.id)))
+    const before = rows().length
+    await book({ brokerageId: B1, event: ev("refund.created", dash) })
+    const dashRow = rows().find((r) => r.stripe_key === (dash as any)?.id)
+    check("10d CONTROL a different refund (made in the Dashboard on the charge) books its OWN row, found from its payment's invoice, not marked staff_button",
+      rows().length === before + 1 && dashRow?.stripe_invoice_id === "in_a3" && dashRow?.source === undefined && dashRow?.status === "succeeded", dashRow)
+
+    // 10e a credit note that credits the customer's balance, then is voided
+    const balNote = { id: "cn_bal", object: "credit_note", invoice: "in_b1", customer: C2, currency: "usd", amount: 2500, post_payment_amount: 2500, out_of_band_amount: 0, refunds: [], status: "issued" }
+    await quiet(() => ops.recordStripeRefund(w, { brokerageId: B2, event: ev("credit_note.created", balNote) }, { client: R.client, notify: notifyStaff }))
+    const bal = rows().find((r) => r.stripe_key === "cn_bal")
+    const balNet = net("in_b1")
+    await quiet(() => ops.recordStripeRefund(w, { brokerageId: B2, event: ev("credit_note.voided", { ...balNote, status: "void" }) }, { client: R.client, notify: notifyStaff }))
+    check("10e a credit note that credits the balance is booked as a balance credit on its own key (the credit note) for its own tenant, and the net shows it",
+      bal?.kind === "balance_credit" && bal?.brokerage_id === B2 && bal?.amount_cents === 2500 && balNet === 2500, { bal, balNet })
+    check("10e CONTROL voiding it marks the same row voided (no second row) and takes it out of the net", rows().filter((r) => r.stripe_key === "cn_bal").length === 1 && rows().find((r) => r.stripe_key === "cn_bal")?.status === "voided" && net("in_b1") === 0, net("in_b1"))
+
+    // 10f a FAILED refund raises ONE staff exception
+    const failedRefund = R.makeRefund("in_a5", 1500, "failed")
+    const alertsBefore = alerts.length
+    const f1: any = await book({ brokerageId: B1, event: ev("refund.failed", failedRefund) })
+    const f2: any = await book({ brokerageId: B1, event: ev("refund.updated", failedRefund) })
+    const exc = (w.tables.self_heal_events ?? []).filter((e: Row) => e.subject === `billing:refund_failed:${failedRefund.id}`)
+    check("10f a failed refund is booked failed with its reason, raises ONE staff exception (exception centre and bell) however often it arrives, and leaves the net untouched",
+      rows().find((r) => r.stripe_key === failedRefund.id)?.status === "failed" && rows().find((r) => r.stripe_key === failedRefund.id)?.failure_reason === "expired_or_canceled_card"
+      && exc.length === 1 && alerts.length === alertsBefore + 1 && f1.raised?.[0]?.endsWith(":told") && f2.raised?.[0]?.endsWith(":known") && (net("in_a5") ?? 0) === 0, { exc, f1, f2 })
+    check("10f CONTROL a succeeded refund raises none", (fullBook.raised ?? []).length === 0)
+
+    // 10g a DUPLICATE event (Stripe redelivers the same event id): nothing re-runs
+    let runs = 0
+    G.__LP2.ledger = null; G.__LP2.realLedger = true // the REAL action ledger, on this world (the at-most-once is its unique key)
+    const once = () => ops.withStripeEventLedger({ eventId: "evt_lp2_refund_dup", eventType: "refund.created", brokerageId: B1 }, async () => { runs++; return book({ brokerageId: B1, event: ev("refund.created", R.st.refunds.re_1) }) }, { client: w })
+    const first: any = await quiet(once), second: any = await quiet(once)
+    const ledgerRows = (w.tables.agent_action_ledger ?? []).filter((r: Row) => JSON.stringify(r).includes("evt_lp2_refund_dup"))
+    check("10g a duplicate delivery of one event id replays: the booking ran once, one ledger row names the event, and the refund is still one row",
+      first?.kind === "applied" && second?.kind === "replay" && runs === 1 && ledgerRows.length === 1 && rows().filter((r) => r.stripe_key === "re_1").length === 1, { first: first?.kind, second: second?.kind, runs, ledger: ledgerRows.length })
+    const other: any = await quiet(() => ops.withStripeEventLedger({ eventId: "evt_lp2_refund_other", eventType: "refund.updated", brokerageId: B1 }, async () => { runs++; return null }, { client: w }))
+    check("10g CONTROL another event id about the same refund does run", other?.kind === "applied" && runs === 2, other)
+    G.__LP2.realLedger = false
+
+    // 10h an UNKNOWN customer, 10i a CROSS-TENANT customer — the tenant comes from the customer → brokerage mapping
+    const tenantOf = (object: any, svc: any = w) => ops.resolveStripeRefundTenant(R.client, svc, ev(object.object === "refund" ? "refund.created" : object.object === "charge" ? "charge.refunded" : "credit_note.created", object))
+    const unknown = await tenantOf({ object: "credit_note", id: "cn_x", customer: "cus_nobody" })
+    const noCustomer = await tenantOf({ object: "credit_note", id: "cn_y" })
+    check("10h a credit note for a customer no brokerage holds — or naming no customer — is not booked to anyone", unknown.kind === "unknown_customer" && noCustomer.kind === "unknown_customer", { unknown, noCustomer })
+    const viaCharge = await tenantOf(R.st.refunds.re_1), direct = await tenantOf({ object: "credit_note", id: "cn_z", customer: C2 })
+    check("10h CONTROL a refund (which names no customer) resolves through its charge's customer to its brokerage, and a credit note through its own", viaCharge.kind === "tenant" && (viaCharge as any).brokerageId === B1 && direct.kind === "tenant" && (direct as any).brokerageId === B2, { viaCharge, direct })
+    const claimsOther = await tenantOf({ object: "credit_note", id: "cn_w", customer: C1, metadata: { brokerage_id: B2 } })
+    const twoHolders = await tenantOf({ object: "credit_note", id: "cn_v", customer: C1 }, memSupabase({ subscriptions: [...subs, { id: u("e", 3), brokerage_id: B2, stripe_customer_id: C1 }] }))
+    check("10i CROSS-TENANT refused: a credit note whose brokerage_id names another tenant than its customer's, and a customer two brokerages hold", claimsOther.kind === "cross_tenant" && twoHolders.kind === "cross_tenant", { claimsOther, twoHolders })
+    check("10i CONTROL the same credit note naming its own tenant resolves", (await tenantOf({ object: "credit_note", id: "cn_u", customer: C1, metadata: { brokerage_id: B1 } })).kind === "tenant")
+    const wrongInvoice = await refundIt({ invoiceId: "in_b1", amountCents: 100, requestId: "req-cross-0001" })
+    check("10i the staff door refuses another tenant's invoice and makes no credit note", !wrongInvoice.applied && /not this tenant's/.test(wrongInvoice.error ?? "") && !R.st.notes.some((c: any) => c.invoice === "in_b1"), wrongInvoice)
+
+    // 10j the wiring, from STRIPPED source
+    const route = code("app/api/billing/webhook/route.ts"), opsSrc = code(OPS), door = code("app/actions/superadmin/brokerage-management.ts"), ui = code("app/dashboard/superadmin/brokerages/[id]/brokerage-actions.tsx")
+    const scope = await load("lib/billing/stripe-account-scope.ts")
+    const refundEvents: string[] = [...(scope.STRIPE_REFUND_WEBHOOK_EVENTS ?? [])]
+    const routeWired = (r: string) => refundEvents.length === 6 && refundEvents.every((e) => r.includes(`case "${e}":`)) && /recordStripeRefund\(supabase,/.test(r)
+      && r.indexOf("resolveStripeRefundTenant(stripe, supabase, event)") > 0 && r.indexOf("resolveStripeRefundTenant(stripe, supabase, event)") < r.indexOf("withStripeEventLedger({")
+    check("10j the billing webhook handles the six refund events, resolves their tenant from the customer BEFORE the event ledger, and books through the one writer; the registered event list carries them",
+      routeWired(route) && refundEvents.every((e) => (scope.TENANT_BILLING_WEBHOOK_EVENTS ?? []).includes(e)), refundEvents)
+    check("10j CONTROL the finder sees a route that books without resolving the tenant first", !routeWired(route.replace("resolveStripeRefundTenant(stripe, supabase, event)", "null")))
+    const writerBody = (src: string) => { const at = src.indexOf("export async function recordStripeRefund("); return at < 0 ? "" : src.slice(at, src.indexOf("\nexport ", at + 10) < 0 ? undefined : src.indexOf("\nexport ", at + 10)) }
+    const mails = (b: string) => /dispatchEmail|sendEmail|sendPaymentReceipt|sendSubscription|confirmCancellationByEmail/.test(b)
+    check("10j the refund writer sends no email (Stripe's own receipt is the customer's notice)", writerBody(opsSrc).length > 500 && !mails(writerBody(opsSrc)))
+    check("10j CONTROL a planted email send in the writer is caught", mails(writerBody(opsSrc).replace("return out\n}", "await dispatchEmail(x)\n  return out\n}")))
+    const doorWired = (d: string) => { const at = d.indexOf("export async function issueRefundAction("), b = at < 0 ? "" : d.slice(at, d.indexOf("\nexport ", at + 10) < 0 ? undefined : d.indexOf("\nexport ", at + 10))
+      return /requireSuperadmin\(\)/.test(b) && /requirePlatformStepUp\(\)/.test(b) && /A reason is required/.test(b) && /stripeRefundInvoiceByCreditNote\(/.test(b) && /recordStripeRefund\(svc,/.test(b) && /action: "brokerage\.refund_issued"/.test(b) && /requestId:/.test(b) }
+    check("10j the staff door keeps the gate, the step-up, the required reason and the audit row, refunds by credit note with the form's request id, and books the refund", doorWired(door))
+    check("10j CONTROL the finder sees a door that dropped the step-up", !doorWired(door.split("requirePlatformStepUp()").join("Promise.resolve({ ok: true })")))
+    check("10j the staff screen lists the tenant's paid invoices to choose from and sends the chosen invoice and the form's request id",
+      /listRefundableInvoicesAction\(brokerage\.id\)/.test(ui) && /invoiceId: inv\.id/.test(ui) && /requestId: refundRequestId/.test(ui))
+    check("10j a credit note is hunted as a money-moving call beside a refund (the platform key moves no tenant money)", ["refunds.create", "creditNotes.create"].every((c) => (scope.MONEY_MOVING_STRIPE_CALLS ?? []).includes(c)))
+  }
+
   console.log(`\nRESULT: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)
 }

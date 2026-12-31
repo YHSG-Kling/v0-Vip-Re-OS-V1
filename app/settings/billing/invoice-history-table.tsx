@@ -37,6 +37,16 @@ interface Invoice {
    *  written by the billing webhook from Stripe's own total_discount_amounts). amount_cents
    *  is already the discounted amount paid; this is shown beside it, never subtracted again. */
   discount_cents?: number | null
+  /** Refunded and credited on this invoice (billing_invoices.refunded_cents, m1613 — recomputed by the billing webhook from the
+   *  booked refunds). Shown beside the amount paid with the net it leaves, so the tenant sees what it actually paid. */
+  refunded_cents?: number | null
+}
+
+/** "Refunded $X · net $Y", or nothing when nothing was refunded. */
+function refundedNote(invoice: Invoice): string | null {
+  const r = typeof invoice.refunded_cents === "number" ? invoice.refunded_cents : 0
+  if (!(r > 0)) return null
+  return `Refunded $${(r / 100).toFixed(2)} · net $${(Math.max(0, invoice.amount_cents - r) / 100).toFixed(2)}`
 }
 
 interface InvoiceHistoryTableProps {
@@ -125,6 +135,7 @@ export function InvoiceHistoryTable({ invoices, emptyWords }: InvoiceHistoryTabl
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm">${(invoice.amount_cents / 100).toFixed(2)}</span>
                     {getStatusBadge(invoice.status)}
+                    {refundedNote(invoice) && <span className="text-xs text-muted-foreground">{refundedNote(invoice)}</span>}
                   </div>
                 </div>
                 {invoice.pdf_url ? (
@@ -166,6 +177,9 @@ export function InvoiceHistoryTable({ invoices, emptyWords }: InvoiceHistoryTabl
                       <span className="ml-2 text-xs font-normal text-emerald-700">
                         (includes ${(invoice.discount_cents / 100).toFixed(2)} discount)
                       </span>
+                    )}
+                    {refundedNote(invoice) && (
+                      <span className="ml-2 text-xs font-normal text-muted-foreground">({refundedNote(invoice)})</span>
                     )}
                   </TableCell>
                   <TableCell>{getStatusBadge(invoice.status)}</TableCell>

@@ -2480,7 +2480,11 @@ async function main() {
         // session door and must still reach it.
         && src("lib/kernel/content-creators.ts").includes('from("ai_generated_content")')
         && src("app/actions/ai-newsletter.ts").includes("authorNewsletterContent")
-        && src("lib/billing/stripe-subscription-ops.ts").includes("stripeRefundLatestInvoice")
+        // FIXTURE MOVED (legal r3e, owner 2026-12-31: "yes add a refund button inside the OS"): the refund tool's Stripe call
+        // is stripeRefundInvoiceByCreditNote (a credit note on a chosen paid invoice), which stripeRefundLatestInvoice was
+        // merged onto; that name now lives only in its tombstone, so the check reads STRIPPED source and the door must call it.
+        && /export async function stripeRefundInvoiceByCreditNote\(/.test(stripComments(src("lib/billing/stripe-subscription-ops.ts")))
+        && /stripeRefundInvoiceByCreditNote\(/.test(stripComments(src("app/actions/superadmin/brokerage-management.ts")))
         && src("app/actions/superadmin/brokerage-management.ts").includes("issueRefundAction")
         && src("app/dashboard/superadmin/brokerages/[id]/brokerage-actions.tsx").includes("issueRefundAction")
         && src("app/dashboard/superadmin/audit/page.tsx").includes("listSuperadminAuditLogAction")
