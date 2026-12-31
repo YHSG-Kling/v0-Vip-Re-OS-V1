@@ -344,31 +344,233 @@ export async function stripeEndSubscriptionForHandoff(
   } catch (err: any) { return { applied: false, skipped: false, error: err?.message ?? String(err) } }
 }
 
-/** Refund the subscription's most recent PAID invoice (full or partial cents).
- *  The refund lands on the invoice's charge/payment_intent — the only honest
- *  refund target for subscription billing (never a blind charge search). */
-export async function stripeRefundLatestInvoice(
-  subscriptionId: string | null | undefined,
-  amountCents?: number | null,
-): Promise<StripeOpResult & { refundedCents?: number }> {
-  if (!isStripeConfigured() || !subscriptionId) return skip()
-  try {
-    const { stripe } = await import("@/lib/stripe")
-    const invoices = await stripe.invoices.list({ subscription: subscriptionId, status: "paid", limit: 1 })
-    const invoice = invoices?.data?.[0]
-    const paymentIntent = (invoice as any)?.payment_intent
-    const charge = (invoice as any)?.charge
-    if (!invoice || (!paymentIntent && !charge)) {
-      return { applied: false, skipped: false, error: "No paid invoice with a refundable payment found" }
-    }
-    const refund = await stripe.refunds.create({
-      ...(paymentIntent ? { payment_intent: typeof paymentIntent === "string" ? paymentIntent : paymentIntent.id } : { charge: typeof charge === "string" ? charge : charge.id }),
-      ...(amountCents && amountCents > 0 ? { amount: Math.floor(amountCents) } : {}),
-    })
-    return { applied: true, skipped: false, refundedCents: (refund as any)?.amount ?? amountCents ?? null } as any
-  } catch (err: any) {
-    return { applied: false, skipped: false, error: err?.message ?? String(err) }
+// ─── REFUNDS (legal r3e, owner 2026-12-31: "yes add a refund button inside the OS as we have coupon creation trials, etc.") ──
+//
+// TOMBSTONE — stripeRefundLatestInvoice is MERGED onto stripeRefundInvoiceByCreditNote below. It refunded the latest paid invoice
+// through stripe.refunds.create, finding the payment from invoice.payment_intent / invoice.charge. The SDK's types for the pinned
+// API version (lib/stripe.ts STRIPE_API_VERSION, 2026-02-25.clover) carry neither field on an invoice, so it could not find a
+// payment to refund. Its one caller (app/actions/superadmin/brokerage-management.ts issueRefundAction) now refunds a CHOSEN paid
+// invoice with a credit note (refund_amount). That is Stripe's documented path for a paid invoice, and the invoice and the
+// customer's portal show the credit. The platform's subscription billing does not make a charge without an invoice, so no
+// fallback is kept.
+//
+// Every refund is booked ONCE in billing_refunds (m1613). The row is keyed on the Stripe refund id, or on the credit-note id for
+// a balance credit, so the button's write and the webhook's later arrival meet on one row (recordStripeRefund). The invoice row
+// invoice.paid writes (billing_invoices) carries the net: refunded_cents. No email is sent from here; Stripe's own refund
+// receipt is the customer's notice (owner item).
+
+type StripeLike = any
+const idOf = (v: unknown): string | null => (typeof v === "string" && v ? v : v && typeof v === "object" && typeof (v as { id?: unknown }).id === "string" ? (v as { id: string }).id : null)
+const REFUND_STATUSES = new Set(["pending", "requires_action", "succeeded", "failed", "canceled"])
+
+async function platformStripe(client?: StripeLike): Promise<StripeLike | null> {
+  if (client) return client
+  if (!isStripeConfigured()) return null
+  return (await import("@/lib/stripe")).stripe
+}
+
+/** What is still refundable on a paid invoice, from Stripe's own figures. The total credited is the post-payment credit notes
+ *  plus any refund made on the invoice's charges outside a credit note (a Dashboard refund on the charge). Stripe refuses a
+ *  credit note above it too; this lets the door refuse first and name the figure. */
+async function invoiceRefundable(stripe: StripeLike, invoice: any): Promise<{ paid: number; credited: number; remaining: number }> {
+  const paid = Number(invoice?.amount_paid ?? 0)
+  const notes = await stripe.creditNotes.list({ invoice: invoice.id, limit: 100 })
+  const cnRefunded = (notes?.data ?? []).filter((n: any) => n?.status !== "void")
+    .reduce((t: number, n: any) => t + (n?.refunds ?? []).reduce((u: number, r: any) => u + Number(r?.amount_refunded ?? 0), 0), 0)
+  const payments = await stripe.invoicePayments.list({ invoice: invoice.id, status: "paid", limit: 100 })
+  let chargeRefunded = 0
+  for (const p of payments?.data ?? []) {
+    const pi = idOf(p?.payment?.payment_intent)
+    if (!pi) continue
+    const intent = await stripe.paymentIntents.retrieve(pi, { expand: ["latest_charge"] })
+    chargeRefunded += Number((intent?.latest_charge as any)?.amount_refunded ?? 0)
   }
+  const credited = Number(invoice?.post_payment_credit_notes_amount ?? 0) + Math.max(0, chargeRefunded - cnRefunded)
+  return { paid, credited, remaining: Math.max(0, paid - credited) }
+}
+
+/** The customer's paid invoices, newest first, each with what is still refundable — the staff refund picker's list. */
+export async function listRefundableInvoices(
+  customerId: string | null | undefined,
+  opts: { client?: StripeLike; limit?: number } = {},
+): Promise<StripeOpResult & { invoices?: Array<{ id: string; number: string | null; created: number; currency: string; paidCents: number; creditedCents: number; refundableCents: number }> }> {
+  const stripe = await platformStripe(opts.client)
+  if (!stripe || !customerId) return skip()
+  try {
+    const list = await stripe.invoices.list({ customer: customerId, status: "paid", limit: Math.min(Math.max(opts.limit ?? 12, 1), 24) })
+    const invoices = []
+    for (const inv of list?.data ?? []) {
+      if (idOf(inv?.customer) !== customerId) continue // only the tenant's own customer's invoices, whatever the list returned
+      const r = await invoiceRefundable(stripe, inv)
+      invoices.push({ id: inv.id, number: inv.number ?? null, created: Number(inv.created ?? 0), currency: String(inv.currency ?? "usd"), paidCents: r.paid, creditedCents: r.credited, refundableCents: r.remaining })
+    }
+    return { applied: true, skipped: false, invoices }
+  } catch (err: any) { return { applied: false, skipped: false, error: err?.message ?? String(err) } }
+}
+
+/**
+ * Refund ONE paid invoice of the tenant's customer, in full or in part, as a Stripe credit note with refund_amount (the refund
+ * goes to the original payment method). Refused, with nothing sent to Stripe, when the invoice is not that customer's, is not
+ * paid, has nothing left to refund, or the amount is above what is left. The idempotency key is the invoice, the amount and the
+ * staff request id (one per opened refund form), so a double click makes one credit note. Without a request id it is the
+ * invoice's credited total, so a repeat of the same state makes one credit note too.
+ */
+export async function stripeRefundInvoiceByCreditNote(
+  args: { brokerageId: string; customerId: string; invoiceId?: string | null; amountCents?: number | null; requestId?: string | null },
+  opts: { client?: StripeLike } = {},
+): Promise<StripeOpResult & { creditNote?: any; invoiceId?: string; refundedCents?: number; remainingCents?: number; idempotencyKey?: string }> {
+  const stripe = await platformStripe(opts.client)
+  if (!stripe || !args.customerId) return skip()
+  try {
+    const invoice = args.invoiceId
+      ? await stripe.invoices.retrieve(args.invoiceId)
+      : (await stripe.invoices.list({ customer: args.customerId, status: "paid", limit: 1 }))?.data?.[0]
+    if (!invoice) return { applied: false, skipped: false, error: "No paid invoice was found for this tenant. Nothing was refunded." }
+    if (idOf(invoice.customer) !== args.customerId) return { applied: false, skipped: false, error: "That invoice is not this tenant's. Nothing was refunded." }
+    if (invoice.status !== "paid") return { applied: false, skipped: false, error: `Invoice ${invoice.number ?? invoice.id} is ${invoice.status ?? "not paid"}, not paid. Nothing was refunded.` }
+    const { remaining, credited } = await invoiceRefundable(stripe, invoice)
+    const wanted = args.amountCents != null ? Math.floor(Number(args.amountCents)) : remaining
+    if (!(remaining > 0)) return { applied: false, skipped: false, error: `Nothing is left to refund on invoice ${invoice.number ?? invoice.id}. Nothing was refunded.` }
+    if (!Number.isFinite(wanted) || wanted <= 0) return { applied: false, skipped: false, error: "The amount must be a positive figure. Nothing was refunded." }
+    if (wanted > remaining) return { applied: false, skipped: false, error: `That is more than the $${(remaining / 100).toFixed(2)} still refundable on invoice ${invoice.number ?? invoice.id}. Nothing was refunded.` }
+    const req = typeof args.requestId === "string" && /^[A-Za-z0-9-]{8,64}$/.test(args.requestId) ? args.requestId : `credited-${credited}`
+    const idempotencyKey = `vipos-refund:${invoice.id}:${wanted}:${req}`
+    const creditNote = await stripe.creditNotes.create(
+      { invoice: invoice.id, amount: wanted, refund_amount: wanted, metadata: { brokerage_id: args.brokerageId, source: "vipos_staff_refund" } },
+      { idempotencyKey },
+    )
+    const refundedCents = (creditNote?.refunds ?? []).reduce((t: number, r: any) => t + Number(r?.amount_refunded ?? 0), 0) || wanted
+    return { applied: true, skipped: false, creditNote, invoiceId: invoice.id, refundedCents, remainingCents: remaining - wanted, idempotencyKey }
+  } catch (err: any) { return { applied: false, skipped: false, error: err?.message ?? String(err) } }
+}
+
+/**
+ * The tenant of a refund-family event (refund.*, charge.refunded, credit_note.*): the Stripe customer → brokerage mapping
+ * (subscriptions.stripe_customer_id). A refund names no customer, so its charge is read for one. Refused as cross-tenant when the
+ * customer maps to more than one brokerage, or the object's own brokerage_id metadata names another. A customer no brokerage
+ * holds is not ours. A failed read THROWS, so the route answers 5xx and Stripe redelivers.
+ */
+export async function resolveStripeRefundTenant(
+  stripe: StripeLike,
+  svc: { from: (table: string) => any },
+  event: { type: string; data: { object: unknown } },
+): Promise<{ kind: "tenant"; brokerageId: string } | { kind: "unknown_customer"; customer: string | null } | { kind: "cross_tenant"; reason: string }> {
+  const obj = (event.data?.object ?? {}) as Record<string, any>
+  let customer = idOf(obj.customer)
+  if (!customer && obj.object === "refund" && idOf(obj.charge)) customer = idOf((await stripe.charges.retrieve(idOf(obj.charge)))?.customer)
+  if (!customer) return { kind: "unknown_customer", customer: null }
+  const { data, error } = await svc.from("subscriptions").select("brokerage_id").eq("stripe_customer_id", customer)
+  if (error) throw new Error(`subscriptions read refused: ${error.message}`)
+  const tenants = [...new Set(((data ?? []) as Array<{ brokerage_id?: string | null }>).map((r) => r.brokerage_id).filter((b): b is string => typeof b === "string" && !!b))]
+  if (tenants.length === 0) return { kind: "unknown_customer", customer }
+  if (tenants.length > 1) return { kind: "cross_tenant", reason: `Stripe customer ${customer} maps to ${tenants.length} brokerages; refusing rather than booking the refund to one of them.` }
+  const claimed = obj.metadata?.brokerage_id
+  if (typeof claimed === "string" && claimed && claimed !== tenants[0]) return { kind: "cross_tenant", reason: `Stripe customer ${customer} is another brokerage's than the one this ${obj.object ?? "object"} names; refusing.` }
+  return { kind: "tenant", brokerageId: tenants[0] }
+}
+
+/** The invoice a refund's payment paid (Stripe's documented lookup for this API version), or null. */
+async function invoiceForPaymentIntent(stripe: StripeLike, paymentIntent: string | null): Promise<string | null> {
+  if (!paymentIntent) return null
+  const list = await stripe.invoicePayments.list({ payment: { type: "payment_intent", payment_intent: paymentIntent }, status: "paid", limit: 10 })
+  return idOf(list?.data?.[0]?.invoice)
+}
+
+/**
+ * BOOK a refund, once. Two callers, one writer:
+ *   · the staff button (issueRefundAction) with the credit note it just made;
+ *   · the billing webhook with refund.created / .updated / .failed, charge.refunded, credit_note.created / .voided.
+ * A refund row is keyed on the refund id and its status is read fresh from Stripe, so an event that arrives late or out of
+ * order cannot leave an old status. A credit note's balance credit (or credit outside Stripe) is keyed on the credit note.
+ * After the write the invoice's net (billing_invoices.refunded_cents) is recomputed from the rows, so the order of arrival never
+ * matters. A failed refund raises ONE staff exception (raiseOnce). No email is sent. Refused writes are returned, so the webhook
+ * answers 5xx and Stripe redelivers.
+ */
+export async function recordStripeRefund(
+  svc: { from: (table: string) => any },
+  input: { brokerageId: string; event?: { type: string; data: { object: any } }; creditNote?: any; source?: "staff_button" },
+  opts: { client?: StripeLike; notify?: (svc: any, n: any) => Promise<number> } = {},
+): Promise<{ booked: string[]; refused: string[]; raised: string[] }> {
+  const out = { booked: [] as string[], refused: [] as string[], raised: [] as string[] }
+  const stripe = await platformStripe(opts.client)
+  if (!stripe) { out.refused.push("Stripe is not configured, so the refund could not be read"); return out }
+  const touched = new Set<string>()
+  const put = async (row: Record<string, unknown>) => {
+    const { error } = await svc.from("billing_refunds").upsert({ ...row, brokerage_id: input.brokerageId, updated_at: new Date().toISOString() }, { onConflict: "stripe_key" })
+    if (error) { out.refused.push(`billing_refunds ${row.stripe_key}: ${error.message}`); return false }
+    out.booked.push(String(row.stripe_key))
+    if (typeof row.stripe_invoice_id === "string") touched.add(row.stripe_invoice_id)
+    return true
+  }
+  const bookRefund = async (refundId: string, extra: { creditNoteId?: string | null; invoiceId?: string | null }) => {
+    const r = await stripe.refunds.retrieve(refundId)
+    const status = REFUND_STATUSES.has(String(r?.status)) ? String(r.status) : "pending"
+    const invoiceId = extra.invoiceId ?? await invoiceForPaymentIntent(stripe, idOf(r?.payment_intent))
+    const ok = await put({
+      stripe_key: r.id, kind: "refund", stripe_refund_id: r.id, stripe_charge_id: idOf(r.charge), amount_cents: Number(r.amount ?? 0), currency: String(r.currency ?? "usd"),
+      status, failure_reason: r.failure_reason ?? null,
+      ...(extra.creditNoteId ? { stripe_credit_note_id: extra.creditNoteId } : {}), ...(invoiceId ? { stripe_invoice_id: invoiceId } : {}),
+      ...(input.source ? { source: input.source } : {}),
+    })
+    if (ok && status === "failed") {
+      const told = await raiseOnce(svc, {
+        brokerageId: input.brokerageId, subjectType: "brokerage", subjectId: input.brokerageId, subject: `billing:refund_failed:${r.id}`,
+        detail: { refund_id: r.id, amount_cents: r.amount ?? null, currency: r.currency ?? null, failure_reason: r.failure_reason ?? null, invoice_id: invoiceId, credit_note_id: extra.creditNoteId ?? null },
+        title: "A refund failed at the payment processor",
+        body: `A refund of $${(Number(r.amount ?? 0) / 100).toFixed(2)} to this tenant failed (${r.failure_reason ?? "no reason given"}). The money was not returned. Issue it again from the brokerage's billing tools or the Stripe Dashboard.`,
+      }, opts.notify)
+      out.raised.push(`${r.id}:${told}`)
+      if (told === "could_not_escalate") out.refused.push(`refund ${r.id} failed and no staff exception could be recorded`)
+    }
+  }
+  const bookCreditNote = async (cn: any, voided: boolean) => {
+    const invoiceId = idOf(cn?.invoice)
+    const refunds = Array.isArray(cn?.refunds) ? cn.refunds : cn?.refund ? [{ refund: cn.refund, amount_refunded: null }] : []
+    let refunded = 0
+    for (const x of refunds) {
+      const rid = idOf(x?.refund)
+      if (!rid) continue
+      refunded += Number(x?.amount_refunded ?? 0)
+      await bookRefund(rid, { creditNoteId: cn.id, invoiceId })
+    }
+    const outOfBand = Number(cn?.out_of_band_amount ?? 0)
+    const balance = Math.max(0, Number(cn?.post_payment_amount ?? 0) - refunded - outOfBand)
+    for (const [kind, amount] of [["balance_credit", balance], ["out_of_band", outOfBand]] as const) {
+      if (!(amount > 0)) continue
+      await put({ stripe_key: kind === "balance_credit" ? cn.id : `${cn.id}:out_of_band`, kind, stripe_credit_note_id: cn.id, amount_cents: amount, currency: String(cn.currency ?? "usd"),
+        status: voided || cn?.status === "void" ? "voided" : "succeeded", ...(invoiceId ? { stripe_invoice_id: invoiceId } : {}), ...(input.source ? { source: input.source } : {}) })
+    }
+  }
+  try {
+    if (input.creditNote) await bookCreditNote(input.creditNote, false)
+    else if (input.event) {
+      const o = input.event.data?.object ?? {}
+      switch (input.event.type) {
+        case "credit_note.created": await bookCreditNote(o, false); break
+        case "credit_note.voided": await bookCreditNote(o, true); break
+        case "refund.created": case "refund.updated": case "refund.failed": if (idOf(o)) await bookRefund(idOf(o)!, {}); break
+        case "charge.refunded": {
+          const invoiceId = await invoiceForPaymentIntent(stripe, idOf(o.payment_intent))
+          const list = await stripe.refunds.list({ charge: o.id, limit: 100 })
+          for (const r of list?.data ?? []) if (idOf(r)) await bookRefund(idOf(r)!, { invoiceId })
+          break
+        }
+        default: break
+      }
+    }
+  } catch (err) {
+    out.refused.push(`Stripe read: ${(err as Error)?.message ?? String(err)}`)
+  }
+  // THE NET on the invoice row invoice.paid writes: every succeeded refund and live credit, from the rows (order-independent).
+  for (const invoiceId of touched) {
+    const { data, error } = await svc.from("billing_refunds").select("amount_cents, status").eq("brokerage_id", input.brokerageId).eq("stripe_invoice_id", invoiceId)
+    if (error) { out.refused.push(`billing_refunds read: ${error.message}`); continue }
+    const net = ((data ?? []) as Array<{ amount_cents?: number | null; status?: string | null }>).filter((r) => r.status === "succeeded").reduce((t, r) => t + Number(r.amount_cents ?? 0), 0)
+    const { data: stamped, error: uErr } = await svc.from("billing_invoices").update({ refunded_cents: net }).eq("stripe_invoice_id", invoiceId).eq("brokerage_id", input.brokerageId).select("id")
+    if (uErr) out.refused.push(`billing_invoices.refunded_cents: ${uErr.message}`)
+    else if ((stamped ?? []).length !== 1) console.error(`[billing] refunded_cents matched ${(stamped ?? []).length} invoice rows for ${invoiceId} (not mirrored yet?)`)
+  }
+  return out
 }
 
 // ─── TRIAL / RENEWAL LIFECYCLE (wave 99A) ─────────────────────────────────────
@@ -480,7 +682,7 @@ export function planLifecycleReminder(
 
 // TOMBSTONE (legal r3, repository working rules §1): planSecondAnnualNotice planned the second annual notice beside the reminder
 // planner with its own copy of the status, cancel and period rules. Merged onto the SURVIVOR: planLifecycleReminder(…, "second")
-// at lib/billing/stripe-subscription-ops.ts:447, which now takes the term from the row like the first notice does.
+// at lib/billing/stripe-subscription-ops.ts:649, which now takes the term from the row like the first notice does.
 /** The ledger cycle of an annual renewal's second notice — one per renewal date, whether or not a hold moved the charge. */
 const secondNoticeCycle = (renewalIso: string) => `renewal_second:${new Date(Date.parse(renewalIso)).toISOString().slice(0, 10)}`
 

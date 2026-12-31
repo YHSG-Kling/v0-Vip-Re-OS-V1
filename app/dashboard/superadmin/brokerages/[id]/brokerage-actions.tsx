@@ -13,6 +13,7 @@ import {
   extendTrialAction,
   pauseSubscriptionAction,
   issueRefundAction,
+  listRefundableInvoicesAction,
 } from "@/app/actions/superadmin/brokerage-management"
 import { MessageAdminComposer } from "../../message-admin-composer"
 
@@ -26,6 +27,12 @@ export function BrokerageActions({ brokerage }: { brokerage: any }) {
   const [refundOpen, setRefundOpen] = useState(false)
   const [refundReason, setRefundReason] = useState("")
   const [refundDollars, setRefundDollars] = useState("")
+  // Legal r3e: staff pick WHICH paid invoice; one request id per opened form is the refund's idempotency key (a double click
+  // makes one refund).
+  type RefundableInvoice = { id: string; number: string | null; created: number; currency: string; paidCents: number; creditedCents: number; refundableCents: number }
+  const [refundInvoices, setRefundInvoices] = useState<RefundableInvoice[] | null>(null)
+  const [refundInvoiceId, setRefundInvoiceId] = useState("")
+  const [refundRequestId, setRefundRequestId] = useState("")
   const [feedback, setFeedback] = useState<{ kind: "error" | "success"; message: string } | null>(null)
   const [isPending, startTransition] = useTransition()
 
@@ -64,24 +71,51 @@ export function BrokerageActions({ brokerage }: { brokerage: any }) {
     })
   }
 
+  function closeRefund() {
+    setRefundOpen(false); setRefundReason(""); setRefundDollars(""); setRefundInvoices(null); setRefundInvoiceId(""); setRefundRequestId("")
+  }
+
+  function openRefund() {
+    setFeedback(null)
+    setRefundOpen(true)
+    setRefundRequestId(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`)
+    startTransition(async () => {
+      const r = await listRefundableInvoicesAction(brokerage.id)
+      if (!r.ok) { setFeedback({ kind: "error", message: r.error ?? "Paid invoices could not be read" }); setRefundInvoices([]); return }
+      const list = r.invoices ?? []
+      setRefundInvoices(list)
+      setRefundInvoiceId(list.find((i) => i.refundableCents > 0)?.id ?? "")
+    })
+  }
+
   function applyRefund() {
     setFeedback(null)
+    const inv = (refundInvoices ?? []).find((i) => i.id === refundInvoiceId)
+    if (!inv) { setFeedback({ kind: "error", message: "Choose the paid invoice to refund" }); return }
     if (refundReason.trim().length < 5) { setFeedback({ kind: "error", message: "Refund reason must be 5+ chars — refunds are audited" }); return }
     const dollars = refundDollars.trim() ? Number(refundDollars) : null
     if (dollars !== null && (!Number.isFinite(dollars) || dollars <= 0)) {
-      setFeedback({ kind: "error", message: "Amount must be a positive dollar figure, or blank for a full refund" })
+      setFeedback({ kind: "error", message: "Amount must be a positive dollar figure, or blank for everything still refundable" })
       return
     }
-    if (!confirm(dollars ? `Refund $${dollars.toFixed(2)} of the latest paid invoice?` : "Refund the FULL latest paid invoice?")) return
+    const cents = dollars !== null ? Math.round(dollars * 100) : null
+    if (cents !== null && cents > inv.refundableCents) {
+      setFeedback({ kind: "error", message: `Only $${(inv.refundableCents / 100).toFixed(2)} is still refundable on invoice ${inv.number ?? inv.id}` })
+      return
+    }
+    const label = inv.number ?? inv.id
+    if (!confirm(cents ? `Refund $${(cents / 100).toFixed(2)} of invoice ${label} to the original payment method?` : `Refund everything still refundable on invoice ${label} ($${(inv.refundableCents / 100).toFixed(2)})?`)) return
     startTransition(async () => {
       const r = await issueRefundAction({
         brokerageId: brokerage.id,
         reason: refundReason.trim(),
-        amountCents: dollars !== null ? Math.round(dollars * 100) : null,
+        invoiceId: inv.id,
+        amountCents: cents,
+        requestId: refundRequestId,
       })
       if (!r.ok) { setFeedback({ kind: "error", message: r.error ?? "Refund failed" }); return }
-      setFeedback({ kind: "success", message: `Refunded${r.refundedCents ? ` $${(r.refundedCents / 100).toFixed(2)}` : ""} — logged to the audit ledger` })
-      setRefundOpen(false); setRefundReason(""); setRefundDollars("")
+      setFeedback({ kind: "success", message: `Refunded${r.refundedCents ? ` $${(r.refundedCents / 100).toFixed(2)}` : ""} as a credit note on invoice ${label} — logged to the audit ledger${r.warning ? `. ${r.warning}` : ""}` })
+      closeRefund()
     })
   }
 
@@ -191,15 +225,32 @@ export function BrokerageActions({ brokerage }: { brokerage: any }) {
           <div className="text-xs text-muted-foreground mb-2">Refund</div>
           {refundOpen ? (
             <div className="space-y-2">
+              {refundInvoices === null ? (
+                <div className="text-xs text-muted-foreground flex items-center gap-1"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Reading paid invoices…</div>
+              ) : refundInvoices.length === 0 ? (
+                <div className="text-xs text-muted-foreground">No paid invoice to refund.</div>
+              ) : (
+                <select
+                  value={refundInvoiceId} onChange={(e) => setRefundInvoiceId(e.target.value)}
+                  className="h-8 w-full rounded-md border px-2 text-sm" aria-label="Paid invoice to refund"
+                >
+                  <option value="">Choose a paid invoice…</option>
+                  {refundInvoices.map((i) => (
+                    <option key={i.id} value={i.id} disabled={i.refundableCents <= 0}>
+                      {`${i.number ?? i.id} · ${new Date(i.created * 1000).toLocaleDateString()} · paid $${(i.paidCents / 100).toFixed(2)} · refundable $${(i.refundableCents / 100).toFixed(2)}`}
+                    </option>
+                  ))}
+                </select>
+              )}
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs text-muted-foreground">$</span>
                 <input
                   type="number" min={0.5} step="0.01" value={refundDollars}
                   onChange={(e) => setRefundDollars(e.target.value)}
-                  placeholder="Full invoice"
-                  className="h-8 w-28 rounded-md border px-2 text-sm" aria-label="Refund amount (dollars, blank = full)"
+                  placeholder="All refundable"
+                  className="h-8 w-28 rounded-md border px-2 text-sm" aria-label="Refund amount (dollars, blank = everything still refundable)"
                 />
-                <span className="text-xs text-muted-foreground">blank = full latest paid invoice</span>
+                <span className="text-xs text-muted-foreground">blank = everything still refundable on that invoice</span>
               </div>
               <textarea
                 value={refundReason} onChange={(e) => setRefundReason(e.target.value)}
@@ -207,19 +258,20 @@ export function BrokerageActions({ brokerage }: { brokerage: any }) {
                 className="w-full text-sm border rounded p-2"
               />
               <div className="flex gap-2">
-                <Button size="sm" variant="destructive" onClick={applyRefund} disabled={isPending}>
+                <Button size="sm" variant="destructive" onClick={applyRefund} disabled={isPending || !refundInvoiceId}>
                   {isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Issue refund"}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => { setRefundOpen(false); setRefundReason(""); setRefundDollars("") }}>Cancel</Button>
+                <Button size="sm" variant="ghost" onClick={closeRefund} disabled={isPending}>Cancel</Button>
               </div>
             </div>
           ) : (
-            <Button size="sm" variant="outline" onClick={() => setRefundOpen(true)} disabled={isPending}>
+            <Button size="sm" variant="outline" onClick={openRefund} disabled={isPending}>
               Issue refund…
             </Button>
           )}
           <p className="text-xs text-muted-foreground mt-2">
-            Refunds the latest PAID invoice through Stripe (full or partial). Reason required — every refund lands in the audit ledger.
+            Refunds a paid invoice you choose, in full or in part, as a Stripe credit note to the original payment method — the
+            invoice and the tenant&apos;s billing portal show the credit. Reason required — every refund lands in the audit ledger.
           </p>
         </div>
 
