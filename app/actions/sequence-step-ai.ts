@@ -1,6 +1,6 @@
 "use server"
 
-import { generateAIResponse } from "@/lib/ai"
+import { generateAIResponse } from "@/lib/ai/models"
 import { applyBrandVoice } from "@/lib/kernel/brand-voice"
 import { getAgentContext } from "@/lib/identity"
 import { createServiceClient } from "@/lib/supabase/service"

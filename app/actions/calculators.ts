@@ -1,7 +1,7 @@
 "use server"
 
 import { createClient } from "@/lib/supabase/server"
-import { generateAIJSON } from "@/lib/ai"
+import { generateAIJSON } from "@/lib/ai/generate"
 // (wave 156H) getDefaultCommissionStructure is no longer imported here — the seller net sheet reaches it through lib/calculators/artifact.ts computeInternalSellerNet.
 import { checkPublicRateLimit, publicCallerIp } from "@/lib/security/public-rate-limit"
 

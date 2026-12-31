@@ -56,7 +56,7 @@ function replyReadingPrompt(): string {
 
 /** Default model: the platform's single AI entry point (booked to the tenant). Imported lazily so the pure half loads anywhere. */
 async function defaultModel(input: Parameters<ReplyModel>[0]): Promise<string> {
-  const { generateAIResponse } = await import("@/lib/ai")
+  const { generateAIResponse } = await import("@/lib/ai/models")
   const res = await generateAIResponse({
     prompt: input.prompt,
     messages: [

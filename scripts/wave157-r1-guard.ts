@@ -105,7 +105,7 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/brokerage/get-default-commission-structure": "export async function getDefaultCommissionStructure(b){ return globalThis.__R.structure(b) }",
   "@/lib/teams/team-scope": "export async function leadsAgentsTeam(s, u, a){ return globalThis.__R.leads(s, u, a) }",
   "@/lib/transactions/role-guard": "export async function requireDealDesk(){ return { ok: true } }; export function agentsOnDeal(t){ return [t.agent_id, t.buyer_agent_id, t.seller_agent_id].filter(Boolean) }",
-  "@/lib/ai/generate": "export function bookedGenerateObject(){ return async (a) => { globalThis.__R.model.push(String(a?.prompt ?? '')); return { object: { requiredDocuments: [], optionalDocuments: [], upcomingDeadlines: [] } } } }",
+  "@/lib/ai/generate": "export async function generateAIJSON(){ globalThis.__R.model.push('json'); return {} }; export function bookedGenerateObject(){ return async (a) => { globalThis.__R.model.push(String(a?.prompt ?? '')); return { object: { requiredDocuments: [], optionalDocuments: [], upcomingDeadlines: [] } } } }",
   "@/lib/ai/resolve-model": "export function resolveModel(m){ return m }",
   "@/lib/ai/models": [
     "export async function generateTextRouted(){ globalThis.__R.model.push('text'); return { text: '' } }",

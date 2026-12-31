@@ -35,6 +35,7 @@ import path from "node:path"
 import sharp from "sharp"
 import ffmpegPath from "ffmpeg-static"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
+import { logoStorage } from "@/lib/branding/logo-readable"
 import { MAX_BRAND_BOOKEND_SECONDS } from "@/lib/video/realism-profile"
 import {
   buildStitchPlan, parseFfmpegProbe, stitchCanvasFrom, stitchEncodeArgs,
@@ -42,6 +43,8 @@ import {
 } from "@/lib/video/stitch-graph"
 
 export interface VideoAttributionBrand {
+  /** The tenant whose storage folders the logo must sit in (none = the logo is held). */
+  brokerageId?: string | null
   brokerageName?: string | null
   brokerageDba?: string | null
   brokerageLicense?: string | null
@@ -124,12 +127,9 @@ export async function compositeVideoAttribution(opts: {
     let hasLogo = false
     if (opts.brand.logoUrl) {
       try {
-        const logoRes = await callConnector<Buffer>({
-          connector: "asset-download", baseUrl: "", path: "", url: opts.brand.logoUrl,
-          method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 20_000,
-        })
-        if (logoRes.ok && logoRes.data) {
-          const logoBuf  = logoRes.data
+        // THE ONE logo read (lib/branding/logo-readable.ts logoStorage): our bucket, the tenant's own folders, never a fetched URL.
+        const logoBuf = await logoStorage.read(opts.brand.logoUrl, opts.brand.brokerageId ?? null)
+        if (logoBuf) {
           // Normalize to PNG so ffmpeg's overlay filter always works
           const logoPng = await sharp(logoBuf).png().toBuffer()
           await writeFile(logoPath, logoPng)
@@ -565,12 +565,9 @@ export async function compositeExplainerVideo(opts: {
     let hasLogo = false
     if (opts.brand.logoUrl) {
       try {
-        const logoRes = await callConnector<Buffer>({
-          connector: "asset-download", baseUrl: "", path: "", url: opts.brand.logoUrl,
-          method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 20_000,
-        })
-        if (logoRes.ok && logoRes.data) {
-          const logoBuf = logoRes.data
+        // THE ONE logo read (lib/branding/logo-readable.ts logoStorage): our bucket, the tenant's own folders, never a fetched URL.
+        const logoBuf = await logoStorage.read(opts.brand.logoUrl, opts.brand.brokerageId ?? null)
+        if (logoBuf) {
           const logoPng = await sharp(logoBuf).png().toBuffer()
           await writeFile(logoPath, logoPng)
           hasLogo = true

@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
-import { generateAIText } from "@/lib/ai"
+import { generateAIText } from "@/lib/ai/generate"
 import { fetchOSINTNeighborhoodData } from "@/lib/external/osint-neighborhood"
 import { getRentcastMarketStats } from "@/lib/property/rentcast"
 import {
