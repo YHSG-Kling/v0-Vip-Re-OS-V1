@@ -1,4 +1,4 @@
-import { generateAIResponse } from "@/lib/ai"
+import { generateAIResponse } from "@/lib/ai/models"
 import { createClient } from "@/lib/supabase/server"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
 

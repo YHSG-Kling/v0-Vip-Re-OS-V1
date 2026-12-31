@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server"
-import { generateAIResponse } from "@/lib/ai"
+import { generateAIResponse } from "@/lib/ai/models"
 import { NextResponse } from "next/server"
 import { requireContactAccess } from "@/lib/portal/require-contact-access"
 

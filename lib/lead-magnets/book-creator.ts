@@ -329,7 +329,7 @@ const defaultBrandResolver: NonNullable<BookDeps["brandResolver"]> = async (svc,
     const b = await resolveBrandContext({ brokerageId, agentUserId })
     const { approvedBookBrandAssets } = await import("@/lib/lead-magnets/book-publishing-produce")
     const olderPersons = await loadOlderPersonsVerifications(svc as never, brokerageId)
-    const assets = await approvedBookBrandAssets({ tagline: b.display.tagline, logoUrl: b.visual.logoUrl }, { brokerageName: base.brokerageName, olderPersons })
+    const assets = await approvedBookBrandAssets({ tagline: b.display.tagline, logoUrl: b.visual.logoUrl }, { brokerageName: base.brokerageName, olderPersons, brokerageId })
     for (const w of assets.warnings) console.warn(`[book-creator] lead-magnet PDF brand: ${w}`)
     return {
       ...base,

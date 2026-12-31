@@ -18,7 +18,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
-import { generateAIResponse } from "@/lib/ai"
+import { generateAIResponse } from "@/lib/ai/models"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
 const SYSTEM_PROMPT = `You are a real estate brokerage training director. Draft ONE training module.

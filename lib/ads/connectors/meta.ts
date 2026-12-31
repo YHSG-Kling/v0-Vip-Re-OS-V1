@@ -138,10 +138,12 @@ export const metaConnector: AdConnector = {
     const media = (args.structure as { media?: { url?: string | null; logoUrl?: string | null } }).media
     const image = await approvedImageBytes(media?.url ?? null)
     if (!image.ok) return { ok: false, error: `${image.error} — nothing was created` }
-    const logo = await approvedImageBytes(media?.logoUrl ?? null)
-    if (!logo.ok) return { ok: false, error: `the logo could not be added (${logo.error}); add your logo and launch again — nothing was created` }
+    // THE ONE logo read (lib/branding/logo-readable.ts logoStorage): our bucket, the tenant's own folders, never a fetched URL.
+    const { logoStorage } = await import("@/lib/branding/logo-readable")
+    const logo = media?.logoUrl ? await logoStorage.read(media.logoUrl, cred.brokerageId ?? null) : null
+    if (!logo) return { ok: false, error: "the logo could not be added (your logo file can't be read); add your logo and launch again — nothing was created" }
     let branded: string
-    try { branded = await withLogo(image.base64, logo.base64) } catch (e) { return { ok: false, error: `the logo could not be added to the picture (${(e as Error).message}) — nothing was created` } }
+    try { branded = await withLogo(image.base64, logo.toString("base64")) } catch (e) { return { ok: false, error: `the logo could not be added to the picture (${(e as Error).message}) — nothing was created` } }
     try {
       const uploaded = await post(`${acct}/adimages`, { bytes: branded })
       const hash = (Object.values(uploaded.json?.images ?? {})[0] as { hash?: string } | undefined)?.hash
