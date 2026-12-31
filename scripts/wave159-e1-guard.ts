@@ -980,7 +980,11 @@ async function main() {
       bad?.sent === false && sends() === b0 && gateLog("55501").some((r) => r.block_reason === "missing_phone"), { bad, sent: sends() - b0, err: sd.__err })
     const good = "+13055550177"
     const cq = await tryLoad("lib/communication/call-compliance.ts")
-    const qhOpen = cq.checkQuietHours?.(good)?.allowed === true
+    // WORDING MOVED (wave 160 NAT): state calling hours narrow CALLS; a text is judged on the federal 8am-9pm window, and the
+    // dispatcher asks as a text. The control asks both at 8:30pm Eastern, where a Florida call is closed and a text is not.
+    const qhOpen = cq.checkQuietHours?.(good, new Date(), {}, "sms")?.allowed === true
+    const lateFl = new Date("2026-06-10T00:30:00Z")
+    check("I3 CONTROL the two channels answer differently at 8:30pm Eastern on a Florida number", cq.checkQuietHours?.(good, lateFl, {}, "sms")?.allowed === true && cq.checkQuietHours?.(good, lateFl, {}, "call")?.allowed === false)
     const g0 = sends()
     await drive(() => sd.dispatchViaSms(showCtx(good), tw))
     check(`I3 POSITIVE CONTROL showings — a valid number is decided by the gate: ${qhOpen ? "sent (1 SIMULATED send)" : "inside quiet hours, refused for quiet_hours only"}`,

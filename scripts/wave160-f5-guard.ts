@@ -391,9 +391,9 @@ async function main() {
     const changed = () => calls().slice(before).filter((x) => x.body?.mutateOperations?.some((o: Row) => o.campaignCriterionOperation || o.adGroupCriterionOperation)).length
     check("nothing changes before the press", changed() === 0)
     G.__F5.client = w
-    await quiet(() => M.executeAdManagerAction?.(req()[0]?.id, "ag-seat") ?? Promise.resolve(null))
+    await quiet(() => M.executeAdManagerAction?.(req()[0]?.id, "ag-seat", "brk1") ?? Promise.resolve(null))
     check("a seat that does not pay cannot approve it, and it stays waiting", changed() === 0 && req()[0]?.status === "proposed", req()[0])
-    await quiet(() => M.executeAdManagerAction?.(req()[0]?.id, "u1") ?? Promise.resolve(null))
+    await quiet(() => M.executeAdManagerAction?.(req()[0]?.id, "u1", "brk1") /* FIXTURE MOVED: the executor is told the tenant */ ?? Promise.resolve(null))
     check("the payer's one press sends it", changed() === 1 && req()[0]?.status === "succeeded", req()[0])
     w.tables.ad_manager_actions.push({ id: "old", brokerage_id: "brk1", action_type: "scale_ad_creative", status: "proposed", proposed_at: new Date(Date.now() - 20 * 86_400_000).toISOString(), action_input: { campaign_id: "c1", kind: "keywords" } })
     await quiet(() => M.settleAdLaunchRequests?.(w, "brk1") ?? Promise.resolve())
