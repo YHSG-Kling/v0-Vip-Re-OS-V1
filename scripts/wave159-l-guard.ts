@@ -1106,9 +1106,27 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
   // ── O2 a receipt taken before the approval does not count after it ─────────────────────────────────────────────────────────
   const counts = agreement.legalReceiptCounts as ((d: any, at: any) => boolean) | undefined
   const T = "2026-12-30T12:00:00.000Z", before = "2026-12-30T11:59:59.999Z", after = "2026-12-30T12:00:00.001Z"
+  // STRICTER ASSERTION (legal r3, b22: a receipt counts only if taken while that version was ACTIVE): the version now also carries
+  // the time it became active (`activeSince`); each case below holds it at the approval time, so only the approval varies.
   check("O2 a receipt for a BINDING version counts only at or after its approval time; no receipt time, or a binding version with no approval time, does not count (asked again)",
-    typeof counts === "function" && !counts({ binding: true, approvedAt: T }, before) && counts({ binding: true, approvedAt: T }, T) && counts({ binding: true, approvedAt: T }, after)
-    && !counts({ binding: true, approvedAt: T }, null) && !counts({ binding: true, approvedAt: null }, after))
+    typeof counts === "function" && !counts({ binding: true, approvedAt: T, activeSince: T }, before) && counts({ binding: true, approvedAt: T, activeSince: T }, T) && counts({ binding: true, approvedAt: T, activeSince: T }, after)
+    && !counts({ binding: true, approvedAt: T, activeSince: T }, null) && !counts({ binding: true, approvedAt: null, activeSince: T }, after))
+  const A2 = "2026-12-31T09:00:00.000Z", between = "2026-12-30T18:00:00.000Z", later = "2026-12-31T09:00:00.001Z"
+  check("O2 STRICTER a receipt taken AFTER the approval but BEFORE the version was made active does not count once it is active (asked again); one taken after the activation does; a binding version with no activation time counts no receipt (fail closed)",
+    typeof counts === "function" && !counts({ binding: true, approvedAt: T, activeSince: A2 }, between) && counts({ binding: true, approvedAt: T, activeSince: A2 }, later)
+    && counts({ binding: true, approvedAt: T, activeSince: A2 }, A2) && !counts({ binding: true, approvedAt: T, activeSince: null }, later) && !counts({ binding: true, approvedAt: T }, later))
+  if (sub) {
+    const fs = (() => { const t = fillBlanks(String(sub.text)); return { ...sub, text: t, sha256: contentHash(t), openPromises: [] } })()
+    const row = (o: Record<string, unknown>) => [{ contract_type: fs.approvalContractType ?? "subscription_agreement", version_label: fs.versionLabel, content_sha256: fs.sha256, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: T, ...o }]
+    const since = (o: Record<string, unknown>) => agreement.legalDocumentBinding(fs, row(o))
+    const a = since({ updated_at: A2 }), b = since({ updated_at: before }), c = since({})
+    check("O2 the version's activation time is read from its ACTIVE approval row: the later of the approval and the row's last write (activation stamps it); a row with no write time still binds but counts no receipt",
+      a.binding === true && a.activeSince === A2 && b.binding === true && b.activeSince === T && c.binding === true && c.activeSince === null, { a, b, c })
+    const src0 = blankComments(raw("lib/legal/subscription-agreement.ts"))
+    check("O2 the document-state reader asks the store for that write time on the active approvals it judges",
+      /\.select\("contract_type, version_label, content_sha256, approval_status, is_active, approved_by, approved_at, updated_at"\)\s*\.in\("contract_type", \[\.\.\.LEGAL_APPROVAL_CONTRACT_TYPES\]\)\.eq\("is_active", true\)/.test(src0)
+      && /is_active: true, updated_at: now/.test(src0))
+  }
   check("O2 CONTRAST a receipt for a version that binds no one is the labeled acknowledgment it always was (counts at any time)", typeof counts === "function" && counts({ binding: false, approvedAt: null }, before) && counts({ binding: false }, null))
   if (typeof agreement.readLegalReceipts === "function" && typeof agreement.legalReceiptVersionKey === "function" && sub) {
     const doc = { key: sub.key, versionLabel: sub.versionLabel, sha256: sub.sha256 }
@@ -1119,7 +1137,8 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
       { email: "undated@example.test", tos_version: key, content_sha256: sub.sha256, accepted_at: null },
     ]
     const mem = memSupabase({ platform_tos_acceptances: rows })
-    const read = async (email: string, binding: boolean) => (await agreement.readLegalReceipts(mem, email, [{ ...doc, binding, approvedAt: binding ? T : null }])) as Map<string, string | null>
+    // FIXTURE MOVED (legal r3): the binding document carries its activation time too, held at the approval time.
+    const read = async (email: string, binding: boolean) => (await agreement.readLegalReceipts(mem, email, [{ ...doc, binding, approvedAt: binding ? T : null, activeSince: binding ? T : null }])) as Map<string, string | null>
     const [early, late, undated, earlyDraft] = [await read("early@example.test", true), await read("late@example.test", true), await read("undated@example.test", true), await read("early@example.test", false)]
     check("O2 DRIVEN the receipt reader: a person who accepted one millisecond before the approval holds no receipt for the binding version (asked again); one who accepted after holds it; an undated receipt counts for nothing",
       !early.has(key) && late.get(key) === sub.sha256 && !undated.has(key), { early: [...early.keys()], late: [...late.keys()], undated: [...undated.keys()] })

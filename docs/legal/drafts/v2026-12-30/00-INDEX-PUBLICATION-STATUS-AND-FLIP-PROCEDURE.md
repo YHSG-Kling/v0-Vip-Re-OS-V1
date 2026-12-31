@@ -12,7 +12,7 @@ Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-00-R2 · Company: VIPAge
 - every owner-decided variable is filled, and the rest are listed with recommended defaults in part C of the memo;
 - every counsel question is answered;
 - every Document ID ends -R2.
-- later, within the set: 03, 07 and 09 are R3 (`v2026-12-31`, 2026-12-31), for the owner's ruling that there is no toll-free line. Their revision line names the change.
+- later, within the set: 02, 03, 07 and 09 are R3 (`v2026-12-31`, 2026-12-31): 03, 07 and 09 for the owner's ruling that there is no toll-free line, 02 for the annual reminder when the first notice is late or its window is missed. Their revision line names the change.
 
 **Consolidates.** This index sits beside `docs/legal/drafts/v2026-12-04/00-README-INDEX-AND-STATUS.md` (the earlier inventory and gaps) and `docs/legal/README.md`. The earlier folders stay the record of what was submitted; this folder is the set the product serves.
 
