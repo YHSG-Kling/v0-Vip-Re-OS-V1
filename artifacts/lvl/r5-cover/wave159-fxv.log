@@ -1,0 +1,30 @@
+
+> vip-smart-real-estate-os@0.0.0 test:wave159-fxv
+> tsx --conditions=react-server scripts/wave159-fxv-guard.ts
+
+
+V1 · the ads dashboard speaks ad_campaigns_status_check
+  ✓ the vocabulary cache holds ad_campaigns.status (a missing cache entry would make this guard vacuous)
+  ✓ every status the dashboard counts is an allowed status
+  ✓ every allowed status has a style (none falls back to the draft look)
+  ✓ POSITIVE CONTROL · a count on 'active' is caught as not allowed
+
+V2 · the pending prediction count reads every unscored outcome
+  ✓ the vocabulary cache holds pattern_predictions.outcome and it has an unscored value
+  ✓ the pending count includes NULL
+  ✓ the pending count includes 'pending'
+  ✓ POSITIVE CONTROL · the old NULL-only line is caught
+
+V3 · one spelling for an AI-authored message
+  ✓ no writer or reader in app/ and lib/ names 'ai_assistant' as a sender_type (5466 files scanned)
+  ✓ POSITIVE CONTROL · the old writer line is caught
+  ✓ POSITIVE CONTROL · the old inbox reader line is caught
+  ✓ NOT OVER-BROAD · a note 'source' vocabulary of the same word is not caught
+  ✓ every status tab filters on an allowed status
+  ✓ a running campaign ('live') has its own tab
+  ✓ DRIVEN · a contact message answered by the AI ('ai') 12 minutes later is measured as a 12-minute reply
+  ✓ POSITIVE CONTROL · DRIVEN · an agent reply is still measured
+  ✓ NEGATIVE · DRIVEN · two contact messages are not a reply
+
+17 passed, 0 failed
+WAVE159_FXV_PASS

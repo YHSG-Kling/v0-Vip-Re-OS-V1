@@ -1,0 +1,3 @@
+S=/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad; cd $S/wave159/successor/ads; export NODE_OPTIONS=--max-old-space-size=6144
+sed -i 's/const row = claimed as { brokerage_id: string;/const claim = claimed as { brokerage_id: string;/; s/runAdHandler(row\.action_type, row\.brokerage_id, row\.action_input,/runAdHandler(claim.action_type, claim.brokerage_id, claim.action_input,/' lib/ads/ad-manager.ts; grep -n "const claim\b\|claim\.action\|row\.action\|row\.brokerage" lib/ads/ad-manager.ts
+flock $S/wave159/roundQZ/TSX.lock timeout 500 npm run -s test:check-vocabulary 2>&1 | grep -E "✗ no|RESULT" | cut -c1-400

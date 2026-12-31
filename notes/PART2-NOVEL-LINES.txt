@@ -1,0 +1,319 @@
+553 long lines; 318 not in part 1
+- @"/root/.claude/uploads/143341a3-3158-546e-a637-0e8308751cbe/0706abc0-MANAGER-DOMAIN-LOOP-CENSUS.md" @"/root/.claude/uploads/143341a3-3158-546e-a637-0
+- * `VERDICT-TABLE.md`: every capability with its provider and both verdicts
+- * `FIX-BATCHES.md`: the confirmed defects and fix batches
+- * `S*-EVIDENCE.md` and `R*-REVIEW.md`: the evidence and the independent reviews
+- I'll build this so the AI writes the keyword list from the listing and the approved ad, and the agent only reviews and approves it. First I'm checking
+- The ads code already has the drafting, search-demand and fair-housing pieces, so I'll reuse them for the keyword feature. Next I'm loading the keyword
+- The skill supplied the structure, and I'm supplying the real-estate and fair-housing details myself. Next I'm building a builder lane on top of F5, th
+- I've started a builder on this; it isn't built yet. The agent won't have to work out keywords. The Ads Manager writes the full search setup from the l
+- What the AI writes for each Google campaign:
+- * Keywords for this home: the street address, set to match only that exact search.
+- * Area and home type: for example "homes for sale in Pace" or "Pace 4 bedroom house for sale."
+- * Features: only ones the listing actually has, such as a pool or waterfront.
+- * Brand: for an agent or brokerage ad only, the agent's or brokerage's name.
+- * Searches we'll skip: jobs, licensing, rentals for a for-sale home, "free", and portal names like Zillow and Redfin, so we never pay for clicks meant
+- * The ad copy Google requires: at least 3 short headlines and 2 descriptions, so the agent doesn't hit that requirement either.
+- Each keyword gets a one-line plain reason, and the ranking puts searches for this exact home first.
+- The screen sits on the Google campaign card under the heading "Search keywords — written for you". There is one main button, "Use these keywords". The
+- * Fair housing: the AI is told the rules up front, and the existing check also screens every keyword. Something like "family friendly" or "safe neighb
+- * Approval: nothing goes to Google until the agent approves it. An AI seat, another brokerage's seat, or a screen showing an out-of-date list can't ap
+- * AI off: a complete keyword set still comes from the listing details alone, and the screen says so.
+- * Search volumes: once a brokerage connects its own Google Ads account, the plan can use Google's real monthly search counts to rank keywords. Until t
+- What happens next: when the builder reports, an independent reviewer will test it with a second listing and adverse cases. Then I'll capture the scree
+- Agreed: the same pattern should cover every ad channel. Before the KW builder gets deep into a Google-only design, I'm checking what Meta, ChatGPT and
+- Copy for Meta, Google and ChatGPT already comes from one shared builder, and TV has a one-version approval step, so I'm building a single "AI proposes
+- I've told the KW builder to make the plan shape and the screen panel work for any channel. Next I'm writing the follow-up lane's brief for Meta, ChatG
+- Yes: Meta, ChatGPT and TV ads will work the same way as Google. The AI proposes the targeting and the copy, the agent approves it all with one button,
+- How it's being built: one shared approval path for all four channels, not a separate system per channel. I told the Google keyword builder, which is a
+- * Audience: the listing's area at a radius the housing rules allow, never narrowed by age, gender or ZIP code. It defaults to a broad audience with th
+- * Ad: three versions of the main text and three headlines in Meta's size limits, a button that fits the goal, and the listing's best photo or video in
+- * ChatGPT ("Topics this ad appears beside"): it already builds these and its copy from fixed templates. The AI will improve and rank them, with mortga
+- * Market: the listing's TV market, run through the existing compliance check, with a compliant alternative proposed if it fails.
+- * Spot: the widescreen video with a compliance-first script, plus a proposed schedule and how often it airs. It uses the TV approval step that already
+- * Budgets: the AI never changes a budget the agent set. If none is set, it proposes the channel minimum and shows the dollar amount on the approval.
+- * Fair housing: unsafe wording or targeting is refused, even when the AI suggests it.
+- * AI off: a complete plan still comes from the listing details alone, labelled as such.
+- * Before it merges: each channel gets an independent review against a second listing and adverse cases, plus a screen capture at phone and desktop wid
+- Separately, F5's review, F6, F7, both pilots and the legal-wording lane are still running.
+- The F5 review is in. It found no false successes left, but it has two must-fix items:
+- * M1: Google launches are blocked because nothing writes keywords. The keyword lane (KW) now covers that.
+- * M2: a launch the platform refuses stays stuck at "Launching", with no error shown and no way to retry.
+- The reviewer is read-only, so I'm saving its report myself, then sending M2 back to the F5 builder.
+- I'm checking the live database (read-only) for campaigns that could already be stuck.
+- The live database holds only 2 draft Facebook campaigns, so nothing is stuck today. I'm sending the must-fix items back to the F5 builder, which still
+- F5's independent review is done. Its verdict is "accept with notes": the publishing and ads code no longer reports success the platform didn't confirm
+- 1. Google ads can't launch at all. Nothing in the product writes the keywords Google now requires, and the copy generator writes 40-character headline
+- 2. A refused launch gets stuck. If Meta refuses an ad, for example because a video was attached where only an image works, the campaign stays at "Laun
+- The reviewer also found something that goes against your "not a burden" rule. A launch that succeeds ends up paused, so the agent has to switch it on 
+- * Video media: Meta ads with video are refused up front, with the reason, before anything is sent.
+- * Errors: the campaign card shows the error in plain words and offers "Try again".
+- * Activation: once everything is created and confirmed, the system switches on the campaign the agent approved. It shows "live" only when the platform
+- * Podcasts: an episode was marked published before the podcast host confirmed it. That's the same kind of false success.
+- * Smaller fixes: a TikTok post ID that was being stored wrong, a multi-platform post where one channel's result overwrote another's failure, and daily
+- The live database has only 2 draft Facebook campaigns, so nothing is stuck today and nothing needs cleaning up.
+- Still running: the F5 fixes, the Google keyword lane, F6, F7, Pilot A, Pilot B and the legal-wording lane. The Meta, ChatGPT and TV lane starts when t
+- The legal-wording lane is done: 74 issues, 2 of them Critical, and every document is still a DRAFT. Several findings describe things the product does,
+- The legal packet points to product gaps: subscription confirmations and renewal reminders, stop-word handling, AI call opt-outs and recording notices,
+- The legal-wording lane has finished its counsel review packet. Nothing is approved: every document is still a draft and stays that way until licensed 
+- The two Critical issues are places where the text promises something the product doesn't do:
+- * Cookie notice: it says visitors stay anonymous. The product does recognize people who arrive through a personal link or a QR code.
+- * Subscription terms: they promise a confirmation email and an annual renewal reminder. Neither is ever sent; the cited law is California Business & P
+- * Stopping texts and calls: every stop word has to be honored, along with any other reasonable way a person asks to stop.
+- * AI voice calls: they give no callback number, no key-press or spoken way to opt out, and no notice that the call is recorded or handled by AI.
+- * Quiet hours: the text leaves them blank. Florida's window is 8 a.m. to 8 p.m., with at most three calls on the same subject in 24 hours.
+- * Voice-clone consent: it's one sentence today and should be four separate permissions.
+- * Cookie banner: its category names don't match the notice.
+- * Deletion after cancellation: promised, but no deletion step exists.
+- Before anything gets built from this, the packet is being checked. An independent reviewer is verifying every Critical and High legal citation against
+- The reviewer is also sorting the findings into three groups:
+- * product gaps we can build now (for example the renewal emails, the stop words and the AI-call opt-out);
+- * decisions for counsel or you, such as whether visit linking may be on by default, how many days before deletion, and the fair-housing wording on sex
+- The buildable gaps then get their own lane.
+- Still running: the F5 review fixes, the Google keyword lane, F6, F7, Pilot A and Pilot B. The Meta, ChatGPT and TV lane starts when the Google keyword
+- F7 is done. It fixed three items; the fourth, the Stripe invoice shape, turned out not to be a defect. It also found three more problems in passing. I
+- F7, the cleanup items left over from earlier reviews, is built and passes its check: 31 of 31, against 11 of 31 on the old code. Every result so far i
+- * Phone carrier token: it was stored unencrypted. It's now sealed the same way as the other credentials.
+- * Team lead numbers: a team lead's lead numbers were brokerage-wide totals. They now cover only that lead's teams. A team lead with no team resolved s
+- * "noreply@platform.com" sender: seven emails went out from this placeholder address. The cause was that the shared email sender never looked up the b
+- * Stripe invoices: the newer invoice format was already handled correctly, so there was nothing to fix.
+- The builder also found three more problems, and I've sent it back to fix them:
+- * Display names: an email sender written as "Name <address>" is passed whole as the address, so those emails likely fail.
+- * Showing requests: a showing request to a listing agent is agent-to-agent business, but the system treats it as marketing. It refuses to send unless 
+- * Old tokens: carrier tokens stored before this fix are never encrypted afterward. The existing upgrade step will now seal them, and running it a seco
+- It will also rerun two longer checks that timed out while waiting their turn. After that, one independent review covers all of F7.
+- Still running: the F5 review fixes, the Google keyword lane, F6, Pilot A, Pilot B, and the review of the legal packet.
+- F6 is built: 53 checks pass, against 5 on the old code. It leaves two things for me. First, a column it relies on may not accept an empty value. Secon
+- The container restarted while six background jobs were finishing. I'm checking what survived before reading their results.
+- The restart didn't lose anything: all six lanes finished and committed their work. The disk is 98% full, so I'm clearing finished scratch copies befor
+- Six reviews are running in parallel, and I'm merging F5's latest fixes into the keyword lane so the Meta, ChatGPT and TV lane can start from one combi
+- Both sides pin the import line, which sits at line 331 in the merged file.
+- F5's fixes and the Google keyword lane are now merged on one branch, with one regenerated document after a conflict. I'm running both lanes' checks on
+- The container restarted mid-run, but nothing was lost. All six lanes had finished and committed their work before it went down. Nothing is merged into
+- * A launch the ad platform refuses now goes back to "approved", with the reason on the card and a Try again button.
+- * Meta ads with video are refused before anything is sent.
+- * The system switches on a campaign once the agent has approved it, and shows "live" only when the platform confirms the ad is running.
+- * It won't switch on a campaign with an end date the platform never received, because spending would continue past it; the card says so.
+- * A podcast episode counts as published only once the host confirms it.
+- * Google keywords: the system writes the keywords, negative keywords and search ad copy, and the agent approves them in one step. Screens were rendere
+- * F6 (home values, showing feedback, contingency dates, appointment slots): built, but one coverage check still fails. Also, the public appointment-sl
+- * F7: emails with a sender name in them now send correctly, and showing requests are no longer blocked as marketing. Old phone tokens get encrypted, a
+- * Pilot A (signed transaction packet): a counter-offer now goes out for signature, and a signed copy whose fingerprint doesn't match is refused. Sever
+- * Pilot B (brand videos): six videos rendered across the three shapes, and several on-screen mistakes are fixed. They're silent, because the avatar an
+- * Legal packet review: every legal citation the reviewer could reach checks out, including the October 2026 federal rule. Two couldn't be reached here
+- * Renewal reminder: one is already sent, but without the price.
+- * AI-call disclosure: the wording the packet reviewed is never used. What callers actually hear gives no callback number and no way to opt out.
+- * Voicemail: it says "no need to call back" and gives no number, which fails the federal rule for artificial-voice messages.
+- * Calling hours: the system allows calls until 9 p.m., but Florida's limit of 8 p.m. and three calls a day applies to real estate licensees too.
+- * Independent reviews of the F5 fixes, F6, F7, the keyword lane, Pilot A's must-pass checks for signed documents, and Pilot B's creative grade on the 
+- * Two new lanes building the legal-review product gaps:
+- * Calls: the callback number, a press-a-key opt-out, the voicemail fix, telling callers the call is handled by AI, and the Florida limits.
+- * Billing and records: a subscription confirmation email, the exact amount in the renewal reminder, a real switch for functional cookies, a test that 
+- The Meta, ChatGPT and TV lane starts once the keyword review is back. The disk was 98% full, so I removed finished scratch copies and now have 4 GB fr
+- Two of the six independent reviews are back: the F5 fixes and F7. Both turned up real problems, so each is going through another fix round. Nothing is
+- The F5 fixes failed review. The problem is switching ads on, because that starts paid spend:
+- * Lifetime budget ignored: a campaign with a lifetime cap ($200, say) gets switched on with only its daily budget, so it keeps spending past the cap.
+- * Old budget used: if the agent lowers the budget after the campaign is created, the ad platform still switches it on at the original amount.
+- * Pause doesn't stop spending: pausing a campaign in the system only changes our record. The ad keeps running and spending on Meta or Google, and the 
+- * Old approval reused: anyone signed in at the brokerage can put a refused launch back in the queue, and it goes out under the person who approved it 
+- * Two different bars for launching: the campaign card lets any agent launch, which spends from the brokerage's ad account. The approval queue allows o
+- The agent will click Launch once, see "waiting for your broker to approve the spend", and the broker approves it with one click. Pausing will actually
+- * Phone tokens: onboarding still saves the phone carrier token without encrypting it. The connection test also reads the raw value, so encrypting the 
+- * Failed showing requests: the alert meant to tell a person about them was saved without a recipient, so nobody ever saw it.
+- * Showing request email to the listing agent: it was still judged by the buyer's settings, so a buyer on do-not-contact could block it. It will be jud
+- Still under review: F6, the Google keyword lane, Pilot A and Pilot B. The two lanes building the gaps from the legal review are still running.
+- Pilot A, the signed transaction packet, failed review. Of its 10 pass-or-fail checks for signed documents, 5 failed, 4 couldn't be proven and only 1 p
+- * Counter offer: the seller signs a counter, then the agent retypes the terms onto a blank form that only the buyer signs. The system still marked it 
+- * Amounts: the price and earnest money on the forms are typed by hand and never compared with the record. A buyer could sign $425,000 while the transa
+- * Seller-signed counter: an agent who isn't on the deal could record one at any price on a colleague's offer.
+- * Agent signature on a listing agreement: it could be recorded even when the agent never signed.
+- * Duplicate delivery from DocuSign: if the provider sends a slightly different copy of the same signed file, the system errors and keeps retrying. The
+- One decision to confirm: you ruled that a listing goes to Active Under Contract after a compliance-cleared deal, but the code sets it to Pending. In m
+- Test on the live demo database: I haven't run it. The reviewer found it would have failed on a wrong offer-type value before proving anything, so it's
+- Still running: reviews of F6, the Google keyword lane and Pilot B, the F5 and F7 fix rounds, and the two lanes building the legal-review gaps.
+- Two more reviews are back, Google keywords and Pilot B. Neither passed, so both are back with their builders. Only F6's review is still out. Nothing i
+- Google keywords: the basic flow works. The system writes the plan, a person approves it, and it still produces a full plan with AI switched off. The r
+- * Approval can be bypassed: someone signed in at the brokerage could slip their own keywords in through a different save, and they would show "Approve
+- * Real places get refused: the fair-housing check treats words like "White", "Temple" and "Church" as stand-ins for race or religion. It rejects plans
+- * "Realtor" is blocked: it's treated as Realtor.com's brand, so "Destin realtor" and the agent's own brand ads are refused.
+- * Names get cut off: O'Fallon became "O" in headlines.
+- * "Just Listed!" breaks Google: Google doesn't allow exclamation marks in headlines, and one rejected headline can fail the whole campaign.
+- The screen scored 19 of 25 against the 22 bar, mainly because the agent can't edit or remove a headline and there are three approval-looking buttons. 
+- Pilot B (brand videos): all six videos scored 15 or 16 out of 25 against the 22 bar. The facts are right: price, beds, baths and the brokerage name ap
+- * Agent missing: the agent is never named. The end card says "DM me to tour" with no name or phone.
+- * Fonts: headlines fall back to a default serif font, so three typefaces end up mixed.
+- * Captions don't match the footage: "A bright kitchen" plays over the primary suite.
+- * Caption flicker: for a single frame the caption box goes blank, visible in two of the six videos.
+- * Phone format: the QR code sits under TikTok's and Instagram's buttons.
+- * Market video: it has no actual numbers, source or date, and its QR code points to the listings page.
+- A second build round is fixing all of these in the product code and will re-render all six videos. The videos will stay silent until the voice provide
+- Also still running: fix rounds for F7 and Pilot A, and the two lanes building the gaps the legal review found.
+- F6's review is back, so all six reviews are in, and none passed on the first try. Every lane now has a fix round running. Nothing is merged or pushed.
+- * Agents' calendars were open to anyone: the public home-value page let an anonymous visitor post any brokerage's ID. They got back up to 10 agents wi
+- * The fix ties the lookup to the visitor's own valuation request, limits how often it can run, and reads only the assigned agent's calendar. It return
+- * The texting-registration test filed for real: a staff "test only" check would delete a brokerage's failed texting campaign and file a new one with t
+- * Type error: one would likely break the build's first step.
+- * Home-value email: it calls an automated estimate "based on the details you provided". A sentence later it says it came from an automated valuation m
+- * Unreadable calendar: when the agent's calendar login couldn't be read, the system offered every slot as free instead of offering none.
+- * Narration blocked: ordinary wording like "great schools" or "wheelchair accessible" stopped it, even though your rule is that warnings pass through 
+- Still holding up: unreviewed showing feedback is kept from the seller, no contingency dates are made up, and life events show as unconfirmed with thei
+- * the F5 ad-spend fixes, then the Google keyword fixes on the same branch;
+- * fix rounds for F6, F7, Pilot A (signed packet) and Pilot B (videos);
+- * the two lanes building the gaps the legal review found.
+- Each lane gets a short second review before it's merged. The Meta, ChatGPT and TV lane starts after the keyword fixes land.
+- # Post-termination data deletion — the manual procedure
+- Status: DRAFT PROCEDURE. Not approved, never run. Written in wave 160 (lane LP2) for counsel item 06-1
+- (`docs/legal/drafts/v2026-12-29/00-COUNSEL-REVIEW-PACKET.md`). No deletion job exists and none is built by this document.
+- ## 0. Decisions that must be made before the first run
+- | The number of days after termination before deletion starts | OWNER DECISION (with counsel) | Not decided. No number appears in this procedure or in
+- | The retention period for each "kept by law" row in section 3 | Counsel | Not decided. Real-estate transaction records carry state retention periods 
+- | The named person who runs it and the second person who checks it | Owner | Not named |
+- Until all three are decided, nothing is deleted under this procedure.
+- The brokerage's subscription has ended (or the account is terminated), and the day count in section 0 has passed since the end.
+- It never starts on a suspended or past-due account, on an account with an open legal hold, or on an open data-subject or
+- regulator request that needs the records.
+- A platform staff member (the `platform_role` column, never a tenant seat) named by the owner, with a second platform staff member
+- checking each step. No AI manager and no scheduled job runs any part of it.
+- ## 3. What is deleted or de-identified, and what is kept
+- | Contacts, leads, messages, call records and transcripts, chat sessions, website visitor rows | Delete, or de-identify where another kept record poin
+- | Voice and face models, recordings used to make them | Delete here and ask the voice or avatar provider to delete; keep the provider's answer | provi
+- | Marketing assets, campaigns, tasks, appointments, vendor bench | Delete | the matching tables |
+- | Seats and sign-in accounts | Deactivate, then remove the sign-in | `users` and the auth provider |
+- | Acceptance receipts | KEEP. They are append-only (m1408) and prove what was agreed | `platform_tos_acceptances` and the platform evidence rows |
+- | Invoices, subscription history, payment records | KEEP (books and tax) | `billing_invoices`, the subscription rows, Stripe |
+- | Consent records, opt-outs and suppression entries | KEEP (proof of consent and the promise not to contact again) | consent event and suppression tab
+- | Action and audit ledgers | KEEP | `agent_action_ledger`, `superadmin_audit_log` |
+- | Transaction and listing records the brokerage must keep by law | KEEP for the period counsel sets, then delete. Offer them to the brokerage first | 
+- | Backups | Left to expire on the database provider's schedule; never restored for any other use | database provider |
+- This table is not a census of every table. Before the first run, list every table with a `brokerage_id` column (read-only):
+- select table_name from information_schema.columns where table_schema = 'public' and column_name = 'brokerage_id' order by 1;
+- Each table on that list gets one of the actions above, in writing, before anything is deleted.
+- ### 3.1 Does deleting contacts also delete the consent or suppression records that are kept?
+- Read from the repository (`scripts/schema-fk-map.ts` names which columns point at contacts; it records no delete rule, so the rule
+- comes from `scripts/add-compliance-rail-tables.sql`). No live readback was done.
+- - `contact_consent_events.contact_id` and `contact_suppression_list.contact_id` are `ON DELETE SET NULL`: the rows SURVIVE a
+- contact delete, but lose the link to the contact. Before deleting, record on each kept row the phone or email it is about, or
+- the proof can no longer be matched to a person.
+- - `deconflict_suppression_log.contact_id` points at contacts; its delete rule was not found in the repository. UNKNOWN.
+- - Opt-outs held ON the contact row itself (`contacts.opt_out_channels`, do-not-call flags) ARE deleted with the row. Copy each
+- opted-out phone or email to `contact_suppression_list` first.
+- Confirm the live rules before the first run (read-only). A `c` in `confdeltype` is a cascade and stops the run:
+- select conrelid::regclass, conname, confdeltype from pg_constraint
+- where contype = 'f' and confrelid = 'public.contacts'::regclass order by 1;
+- 1. Record the request: brokerage, termination date, the day count in force, the two names.
+- 2. Confirm section 1 (ended, day count passed, no hold, no open request).
+- 3. Offer the export. The brokerage detail page's "Download tenant export" (`lib/platform/tenant-export.ts`) is audited and never
+- deletes. It covers the named core tables only; its bundle says what it holds.
+- 4. Count rows per table before (saved with the record).
+- 5. Delete or de-identify table by table, inside a transaction, filtered by the one `brokerage_id`. Read the deleted rows back and
+- count them: a delete that matches nothing reports no error.
+- 6. Ask each provider that holds the brokerage's data to delete it, and keep the answers.
+- 7. Count rows per table after. Any count that is not zero and not on the KEEP list stops the run.
+- One `superadmin_audit_log` entry at the start and one at the end, naming the brokerage, the two people, the day count, the before and
+- after counts, the KEEP list applied and the provider answers. If either entry cannot be written, the run does not start or is not
+- reported as complete. A written confirmation goes to the brokerage if it asked for one.
+- It does not erase one person's data on request (that is the data-subject rail), and it does not run by itself.
+- Checking the state record-keeping laws and ElevenLabs' own deletion rules against official sources before I set the deletion timing.
+- I've set account deletion to follow how ElevenLabs handles it, with real-estate record-keeping law deciding what must be kept. The billing builder is 
+- **What I took from ElevenLabs** ([deletion help page](https://elevenlabs.io/docs/help-center/account/general/how-can-i-delete-my-account), [privacy po
+- - The account holder deletes the account themselves from Settings and confirms by typing the account email.
+- - An account can't be deleted while a payment is outstanding, and deletion is permanent.
+- - Their policy says: "We won't keep data we generate about your voice for longer than 3 years after your last interaction with us, unless the law requ
+- - **Subscription end:** an ended subscription doesn't start any deletion timer. The account becomes read-only and can still be exported. Deletion happ
+- - **Refusals:** a deletion request is refused while a payment is outstanding, while there's a legal hold, or while a regulator or privacy request stil
+- - **Inactive accounts:** after 3 years with no sign-in and no subscription, voice and face models are deleted after notice. This is ElevenLabs' voice 
+- - **Providers:** each voice a person cloned is deleted at ElevenLabs, and each avatar at D-ID, and their answers are kept. A delete that fails is reco
+- - **An agent deleting their own account:** this never deletes the brokerage's records. Those belong to the broker, who carries the duty to keep them. 
+- **What real-estate law says must be kept** (official texts read today):
+- | [Texas 22 TAC §535.2(h)](https://www.law.cornell.edu/regulations/texas/22-Tex-Admin-Code-SS-535-2) | 4 years from closing or termination: disclosure
+- | [Texas §535.146(e)](https://www.law.cornell.edu/regulations/texas/22-Tex-Admin-Code-SS-535-146) | Trust-account documents, 4 years |
+- | [Florida §475.5015](https://www.flsenate.gov/Laws/Statutes/2025/475.5015) | All brokerage records, 5 years; with litigation, 2 years after it ends a
+- | [California B&P §10148](https://california.public.law/codes/business_and_professions_code_section_10148) | 3 years from closing, or from the listing
+- | [Federal lead-paint rule, 24 CFR 35.92(c)](https://www.law.cornell.edu/cfr/text/24/35.92) | The seller and any agent keep the disclosure 3 years |
+- A brokerage's records are kept for the longest period among the states it's licensed in, or 5 years if that isn't known.
+- **A gap this found:** the draft procedure would have deleted messages and call transcripts. Texas requires keeping substantive communications with the
+- - The legal research tool needed a fresh sign-in, so I read these laws from the official sources linked above instead.
+- - I couldn't find an official ElevenLabs page giving a backup retention period, so none is cited.
+- - Counsel still needs to confirm the retention periods.
+- Your ruling is in the owner register, and its consistency check passes 64 of 64.
+- Should an ended subscription start no deletion clock, as with ElevenLabs, or would you rather set a fixed day count?
+- Leads from a paid ad now go to whoever paid for it, per your "Route to who paid" ruling. An independent review is checking it now. Nothing is merged.
+- **Where a lead from a Meta lead form goes:**
+- | Who paid for the ad | Where the lead goes |
+- | The brokerage | The brokerage's normal routing |
+- | The paying agent is no longer active | The brokerage's normal routing |
+- | No campaign can be matched | The brokerage's normal routing |
+- - **Lead cost:** the cost of each lead now comes from the right campaign data. Before, it was read from the wrong table.
+- - **Meta Page check:** a lead from a Meta Page that isn't linked to the brokerage is refused. Brokerages that already connected Meta will need to reco
+- - **Website forms, the widget and listing pages:** these now carry the campaign tag too.
+- The lane's own 36 checks pass; they all failed before. All 121 existing checks that touch these files pass. All of this is simulated; no real Meta lea
+- **One gap, now with the ads lane:** ads without a lead magnet, such as listing ads and brand ads, weren't passing the campaign tag, so their leads cou
+- - **Meta's permissions:** whether the Meta connection asks for the permissions needed to fetch a lead at all. The builder found that the lead-fetch pe
+- - **Payer checks:** whether a forged or cross-brokerage payer can steer a lead. It also checks whether a repeated Meta notification creates only one c
+- - the LV-COMMS review and its remaining checks;
+- - the billing lane's re-review and deletion rewrite;
+- - F6's money fix, with the calendar rule;
+- Should an ended subscription start no deletion clock, as with ElevenLabs?
+- The independent review says the brokerage, team and agent phone, social and email lane isn't ready to merge. Four of its six legal checks fail. None o
+- - **A STOP reply can be lost.** If an agent texts from one number and later switches to another, a STOP sent to the old number isn't matched to the br
+- - **Approval can be faked.** A broker could mark a Telnyx, Bandwidth or older Twilio account as carrier-approved through a general settings form, and 
+- - **A revoke can be undone.** After a supervisor revokes an agent's own phone account, the agent could reconnect the same account and texting would re
+- - **YouTube posts can reach the wrong channel.** With no channel picked, a post could go out on the personal channel of a seat without an agent profil
+- - **Posts can go out without the brokerage name.** If the brokerage's name can't be read, a post currently publishes with only "Equal Housing Opportun
+- - **Social accounts have no supervisor revoke.** Brokers and compliance officers can revoke an agent's phone account but not their social accounts. Th
+- - **Brokerage-account texts aren't held.** Numbers on the brokerage's own Twilio account still text before replies to them are proven to reach the sys
+- - Email campaigns carry the sender's name, postal address and license number, and have a working unsubscribe.
+- - Usage is billed per your ruling: the brokerage pays for its agents, and a team or solo agent tenant pays for itself. Nothing is passed on to agents 
+- - An agent can't see or revoke another agent's account.
+- - The compliance officer being able to revoke fits the role rules.
+- - Texas' team-name rule matches the official text. Florida has no team-name rule, but requires the brokerage name next to online contact details. That
+- The remaining 190 related checks were stopped partway. They'll run again on the fixed version.
+- - the review of routing paid-ad leads to whoever paid;
+- - the billing lane's re-review and deletion rewrite;
+- - F6's money fix, with the calendar rule;
+- Should an ended subscription start no deletion clock, as with ElevenLabs?
+- The billing lane's second round isn't ready to merge yet. Its money and cancellation rules all pass, but two legal checks fail and one renewal email i
+- - **Amounts:** every subscription email states Stripe's own figure. The reviewer tried nine cases: fixed price, usage only, fixed plus usage, zero usa
+- - **Dates:** a renewal at 2 a.m. UTC on January 5 reads "January 4, 2027" with a cancel-by of "6:00 PM PST" for a Pacific-time brokerage.
+- - **Cancelling online:** a solo agent who owns the account, and a team lead who owns their team's account, both get the email and can cancel online. C
+- - **One email each:** a repeated reminder sweep or Stripe notification sends only one email.
+- - **Counsel packet:** it now correctly says the receipt protection was applied to the live database.
+- - **Cookies:** a visitor who earlier chose "Necessary only" now gets the new Functional category switched on, and it's pre-ticked when they're asked a
+- - **The appraiser packet:** if the agent leaves the contract price blank, the packet fills it in with the AI's own suggested price. An appraiser would
+- - **AI overage:** when last period's AI overage is billed as a separate charge, the renewal reminder is held for the whole renewal window. This falls 
+- - Older listing-packet PDFs in the agent's library will be labelled as working copies, not for the appraiser.
+- - Cancellations will be recorded in the action record.
+- - "Usage through" will give the exact time Stripe's figure was taken.
+- - A brokerage with no owner on file will get the email at its Stripe billing contact.
+- - the review of routing paid-ad leads to whoever paid;
+- - F6's money fix, with the calendar rule;
+- Should an ended subscription start no deletion clock, as with ElevenLabs?
+- **You need to approve something:** the billing builder is stopped on a prompt asking permission to run a shell command. It can't continue the billing 
+- The independent review of routing paid-ad leads to whoever paid says it isn't ready to merge. Four of seven must-pass checks fail, and Meta leads can'
+- - **Team routing:** a lead from a team-paid ad skips the team lead's own rules, including territories and who owns the mailbox, and uses a default pic
+- - **Email, organic and QR clicks counted as paid ads:** a click from a brokerage email or a QR code was treated as paid by whoever funded an ad in the
+- - **Listing leads:** a tag from an agent's own ad could pull an inquiry on another listing to that agent. The ad's tag will only count on the listing,
+- - **Lead cost:** the brokerage's cost added up everyone's ad spend. With a $30 brokerage ad and a $50 ad on an agent's own account, the brokerage saw 
+- **Meta can't deliver leads yet:** the Meta connection doesn't request the permissions needed to read leads (`leads_retrieval`, `pages_read_engagement`
+- - An agent-paid lead goes only to an agent of the same brokerage, even when the payer ID points elsewhere.
+- - A lead from a Meta Page not linked to the brokerage is refused.
+- - A repeated Meta notification creates one contact.
+- - The ID rules the two lanes use for who paid now agree.
+- I've also sent the ads lane the same team-plan fix for when it records who paid.
+- - the billing lane, waiting on your approval;
+- - F6's money fix, with the calendar rule;
+- Should an ended subscription start no deletion clock, as with ElevenLabs?
+- Pilot B's third round fixed what it was asked to, but the videos still grade 19 of 25, short of the 22 bar. I looked at the frames myself to see why. 
+- - **First and last frames:** the opening frame is now a finished cover instead of a flat colour, and the last frame is the end card.
+- - **Booking link:** the call to action now points to a page that exists.
+- - **Brand fonts:** a brokerage's own font is used; a second-font test render worked.
+- - **Sound off:** every claim is in the captions, so the videos stand up with the sound off. The voice and music stay off until you add the ElevenLabs 
+- Pilot B's own checks went from 74 to 91, all passing.
+- - **Listing video:** it doesn't use photos. The test pictures are flat colour blocks with "FICTIONAL PHOTO 1 – Front elevation" printed across the top
+- - **Market video:** the text is clean and every figure shows its source and date, but the bottom half of every frame is empty green.
+- - **Real photos:** it swaps the placeholder pictures for real photos of one house, from free commercial-use photo libraries. The photos stay out of th
+- - **Price card:** the main photo now fills the card, with the price and room counts across the bottom third. That's the standard real-estate reel layo
+- - **Market video:** the content is centred so it fills the frame, and each figure gets a simple icon. A comparison bar appears only if the data has an
+- - **Open-house link:** the "RSVP" code currently points to a page that doesn't exist. It will point to the existing open-house sign-up.
+- Whatever the builder scores itself, an independent grader will then score round 4.
+- Should an ended subscription start no deletion clock, as with ElevenLabs?

@@ -1,0 +1,134 @@
+  async fetchStatus(args: ProviderStatusQuery): Promise<ProviderStatusResult> {
+    if (!args.cred.accessToken) return { ok: false, reason: "meta credential not connected" }
+    try {
+      const res = await graph(`${args.campaignExternalId}?fields=effective_status,configured_status`, { method: "GET", token: args.cred.accessToken })
+      if (!res.ok) return { ok: false, reason: res.json?.error?.message ?? `campaign read failed (${res.status})` }
+      let state = String(res.json?.effective_status ?? res.json?.configured_status ?? "").toLowerCase()
+      // WAVE 160 (lane F5): a campaign's effective_status ignores its ad sets and ads; an AD's carries its parents'
+      // (https://developers.facebook.com/docs/marketing-api/reference/adgroup/). "active" means an ad can actually serve.
+      if (state === "active") {
+        const ads = await graph(`${args.campaignExternalId}/ads?fields=effective_status&limit=100`, { method: "GET", token: args.cred.accessToken })
+        if (!ads.ok) return { ok: false, reason: ads.json?.error?.message ?? `ad read failed (${ads.status})` }
+        if (!((ads.json?.data ?? []) as Array<{ effective_status?: string }>).some((a) => a.effective_status === "ACTIVE")) state = "no_active_ad"
+      }
+      return state ? { ok: true, state, review: null } : { ok: false, reason: "Meta returned no campaign status" }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  async fetchPerformance(args: PerformanceQuery): Promise<ProviderPerformanceRow | null> {
+    if (!args.cred.accessToken) return null
+    try {
+      const fields = "spend,impressions,clicks,actions,action_values"
+      const res = await graph(`${args.campaignExternalId}/insights?fields=${fields}&date_preset=last_30d`, { method: "GET", token: args.cred.accessToken })
+      if (!res.ok) return null
+      const row = Array.isArray(res.json?.data) ? res.json.data[0] : null
+      return mapInsights(row)
+    } catch { return null }
+  },
+}
+
+// ── LEAD FORMS ONLY: the form's own legal content (wave 150, lane 150U) ──────────────────────────────────────────────────
+//
+// THE DISCLOSURE A PERSON SAW ON A META LEAD FORM is the only wording a TCPA / CAN-SPAM consent from that form can rest on
+// (lib/ads/ad-lead-intake.ts records NO consent without it — owner ruling 3, "consent never fabricated"). Meta keeps it on the
+// LeadgenForm node's `legal_content` (a privacy-policy link and an optional custom disclaimer with optional checkboxes).
+//
+// PROVIDER LEGAL CONTENT IS UNKNOWN UNTIL VERIFIED. The field path below (`legal_content{privacy_policy,custom_disclaimer}`,
+// `custom_disclaimer.body.text`, `custom_disclaimer.checkboxes[].key|is_required`) is written from Meta's published LeadgenForm
+// reference and has NOT been read back from a live form by this OS (no page token in any sandbox). So the mapper is total (any
+// shape → a value, never a throw), the caller stores what came back with status 'unknown', and nothing here arms a consent.
+// WAITING_EXTERNAL: one live form check (a Page access token with leads_retrieval + Meta's Lead Ads Testing Tool) confirming the
+// path; then a person marks that form's row verified (owner SQL — lane 150PU notes, m978).
+
+export interface MetaLeadFormLegalContent {
+  /** The custom disclaimer's body text, verbatim (trimmed) — null when the form shows none. */
+  disclosureText: string | null
+  /** Checkbox keys the form asked about (a consent box Meta may record a per-lead response for). */
+  checkboxKeys: string[]
+  /** True when any checkbox was marked required on the form. */
+  requiredCheckbox: boolean
+  privacyPolicyUrl: string | null
+}
+
+/** PURE, TOTAL: a Graph LeadgenForm payload → its legal content, or null when the payload carries none. Never throws.
+ *  Module-private (driven by scripts/suppression-everywhere-guard.ts through fetchMetaLeadFormLegalContent's stubbed Graph). */
+function mapMetaLeadFormLegalContent(form: unknown): MetaLeadFormLegalContent | null {
+  const legal = (form as { legal_content?: unknown } | null | undefined)?.legal_content as
+    | { privacy_policy?: { url?: unknown } | null; custom_disclaimer?: { body?: { text?: unknown } | null; checkboxes?: unknown } | null }
+    | null | undefined
+  if (!legal || typeof legal !== "object") return null
+  const bodyText = legal.custom_disclaimer?.body?.text
+  const text = typeof bodyText === "string" ? bodyText.trim() : ""
+  const boxes = Array.isArray(legal.custom_disclaimer?.checkboxes) ? (legal.custom_disclaimer?.checkboxes as Array<Record<string, unknown>>) : []
+  const url = typeof legal.privacy_policy?.url === "string" ? legal.privacy_policy.url : null
+  const out: MetaLeadFormLegalContent = {
+    disclosureText: text || null,
+    checkboxKeys: boxes.map((b) => (typeof b?.key === "string" ? b.key : null)).filter((k): k is string => !!k),
+    requiredCheckbox: boxes.some((b) => b?.is_required === true),
+    privacyPolicyUrl: url,
+  }
+  return out.disclosureText || out.checkboxKeys.length || out.privacyPolicyUrl ? out : null
+}
+
+/** One Graph read of a lead form's legal content. Never throws; a failure is a reason, never a guessed disclosure. */
+export async function fetchMetaLeadFormLegalContent(
+  accessToken: string,
+  formId: string,
+): Promise<{ ok: true; legal: MetaLeadFormLegalContent | null } | { ok: false; error: string }> {
+  if (!accessToken || !formId) return { ok: false, error: "no access token or form id" }
+  const res = await graphGet<Record<string, unknown>>(accessToken, [formId], { fields: "legal_content{privacy_policy,custom_disclaimer}" })
+  if (!res.ok) return { ok: false, error: res.error ?? "graph error" }
+  return { ok: true, legal: mapMetaLeadFormLegalContent(res.data) }
+}
+90:    const s = args.structure as { budget?: Record<string, unknown>; campaign?: Record<string, unknown>; adGroup?: Record<string, unknown>; ad?: Record<string, any>; keywords?: string[]; brandKeywords?: string[]; keywordMatchTypes?: Record<string, "EXACT" | "PHRASE">; negativeKeywords?: string[]; locations?: Array<{ city?: string | null; state?: string | null }> }
+96:    // A display campaign needs a responsive DISPLAY ad (images, logos), which buildGoogleAdStructure does not build: refuse it
+99:    // WAVE 160 (lane F5): nothing that cannot serve is created — approved copy in Google's sizes, keywords and a location.
+102:    if (!s.keywords?.length) return { ok: false, error: "this Google campaign has no keywords, so its ad could never serve — nothing was created" }
+106:    const brand = s.keywords.filter((k) => s.brandKeywords?.includes(k))
+107:    const generic = s.keywords.filter((k) => !brand.includes(k))
+108:    const groups: Array<{ rn: string; name: string | null; keywords: string[] }> = brand.length && generic.length
+109:      ? [{ rn: `customers/${customerId}/adGroups/-3`, name: null, keywords: generic }, { rn: `customers/${customerId}/adGroups/-4`, name: `${String(s.adGroup.name ?? "Ad Group")} (brand)`, keywords: brand }]
+110:      : [{ rn: `customers/${customerId}/adGroups/-3`, name: null, keywords: s.keywords }]
+122:          ...geo.ids.map((geoTargetConstant) => ({ campaignCriterionOperation: { create: { campaign: campaignRn, location: { geoTargetConstant } } } })),
+123:          // Wave 160 KW: each keyword with ITS match type, and the searches to stay off as negative criteria (AdGroupCriterion.negative).
+124:          ...groups.flatMap((g) => g.keywords.map((text) => ({ adGroupCriterionOperation: { create: { adGroup: g.rn, status: "ENABLED", keyword: { text, matchType: s.keywordMatchTypes?.[text] ?? "PHRASE" } } } }))),
+125:          ...groups.flatMap((g) => (s.negativeKeywords ?? []).map((text) => ({ adGroupCriterionOperation: { create: { adGroup: g.rn, negative: true, keyword: { text, matchType: "PHRASE" } } } }))),
+133:      if (results.filter((r) => r?.campaignCriterionResult?.resourceName).length < geo.ids.length) missing.push("location targets")
+134:      if (results.filter((r) => r?.adGroupCriterionResult?.resourceName).length < s.keywords.length + (s.negativeKeywords?.length ?? 0) * groups.length) missing.push("keywords")
+143:  // POST customers/{id}:generateKeywordIdeas — https://developers.google.com/google-ads/api/docs/keyword-planning/generate-keyword-ideas,
+144:  // read 2026-12-29: language, up to 10 geoTargetConstants, keywordPlanNetwork, keywordSeed of 1-20 keywords;
+145:  // results[].text + keywordIdeaMetrics.avgMonthlySearches / competition). A read. SIMULATED only so far.
+146:  async keywordVolumes(args) {
+149:    if (!args.keywords.length) return { ok: true, rows: [] }
+153:      const res = await adsPost(cred, `/customers/${String(cred.accountId).replace(/-/g, "")}:generateKeywordIdeas`, { language: "languageConstants/1000", geoTargetConstants: geo.ids.slice(0, 10), keywordPlanNetwork: "GOOGLE_SEARCH", keywordSeed: { keywords: args.keywords.slice(0, 20) } })
+155:      if (!res.ok) return { ok: false, error: json?.error?.message ?? `keyword ideas failed (${res.status})` }
+157:        const n = r?.keywordIdeaMetrics?.avgMonthlySearches
+158:        const c = r?.keywordIdeaMetrics?.competition
+160:        return { text: String(r?.text ?? ""), volume: n == null || Number.isNaN(Number(n)) ? null : Number(n), competition: ["LOW", "MEDIUM", "HIGH"].includes(c) ? (c as string) : null, lowCpcUsd: usd(r?.keywordIdeaMetrics?.lowTopOfPageBidMicros), highCpcUsd: usd(r?.keywordIdeaMetrics?.highTopOfPageBidMicros) }
+lib/ads/launch-assembler.ts:367:    .select("id, platform, status, start_date, end_date, targeting_config, agent_user_id, team_id")
+lib/ads/launch-assembler.ts:373:      && (!!onlyCampaignId || !startsLater(c.start_date)))))
+lib/ads/launch-assembler.ts:488:type PublishRow = { id: string; platform: string; status: string; agent_user_id?: string | null; team_id?: string | null; start_date?: string | null; end_date?: string | null; targeting_config: Record<string, any> | null }
+lib/ads/launch-assembler.ts:529:    .select("id, platform, status, agent_user_id, team_id, daily_budget, lifetime_budget, start_date, end_date, targeting_config")
+lib/ads/launch-assembler.ts:553:  if (startsLater(c.start_date)) return write(step, "paused", { activation_step: "scheduled", provider_activation_note: `Created and waiting: it will be switched on on its start date, ${c.start_date}.` })
+59:export function partnershipReadiness(p: { mode?: string | null; partnerHandle?: string | null; permissionRecordedAt?: string | null } | null | undefined): { mode: "none" | "partnership" | "whitelisted"; ready: boolean; reason: string | null; partner_handle: string | null; permission_recorded_at: string | null; live_account_call: false } {
+178:export function validateAdReadiness(input: AdBuildInput): ValidationResult {
+308:export function housingTargetingViolations(
+327:export function buildMetaAdStructure(input: AdBuildInput): MetaAdStructure {
+405:export function buildGoogleAdStructure(input: AdBuildInput): GoogleAdStructure {
+439:export function spendControlDifferences(
+471:export function assembleAd(input: AdBuildInput): { validation: ValidationResult; meta?: MetaAdStructure; google?: GoogleAdStructure } {
+562:export function googleKeywordRefusal(text: string, ctx: { negatives?: readonly string[]; address?: string | null; facts?: readonly string[] } = {}): string | null {
+743:export const googleSearchPlanAdapter: AdPlanAdapter = {
+ *  it publishes one (StackAdapt PENDING / REJECTED), else null. Never mapped onto our status ladder silently. */
+export interface ProviderStatusQuery { campaignExternalId: string; cred: ConnectorCredential }
+export type ProviderStatusResult = { ok: true; state: string; review: string | null } | { ok: false; reason: string }
+
+/** PURE (wave 160 F5). Does the provider's status readback say the ad can serve now? Meta `active` (campaign AND at least one ad
+ *  ACTIVE), Google `enabled` (campaign, ad group and ad ENABLED). Anything else is not live. */
+export function adProviderSaysServing(state: string | null | undefined): boolean {
+  return state === "active" || state === "enabled"
+}
+
+/** Wave 150 (lane 150QTV, R4 — "the provider's acknowledgment … read back"): the platform's OWN view of an uploaded audience. */
