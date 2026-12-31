@@ -4,7 +4,7 @@ import { createClient }       from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { loadOfferWorkspace }  from "@/lib/kernel/offers"
 import { OfferWorkspace }      from "@/app/components/features/offers/offer-workspace"
-import { OfferActionsBar, BackupOffersPanel } from "./offer-actions-bar"
+import { OfferActionsBar, BackupOffersPanel, SendToSpouseButton } from "./offer-actions-bar"
 import { partySigners, missingSigners } from "@/lib/compliance/signature-completeness"
 import { SpouseJoinderAttest } from "@/app/components/form-wizard/spouse-joinder-attest"
 import { CounterOfferHistory } from "@/app/components/features/offers/counteroffer-history"
@@ -132,6 +132,7 @@ export default async function OfferDetailPage({ params }: PageProps) {
   }
 
   const unformed = offer.status === "accepted" && !offer.transaction_id && !!offer.brokerage_id
+  const hold = unformed ? await signatureHold(offer.id, offer.brokerage_id as string) : null
   return (
     <div className="flex flex-col h-full overflow-auto">
       {/* Breadcrumb + agent action toolbar */}
@@ -160,7 +161,7 @@ export default async function OfferDetailPage({ params }: PageProps) {
           <OfferActionsBar
             offerId={offer.id}
             agentUserId={agentProfile.id}
-            initialState={actionsState}
+            initialState={{ ...actionsState, blocked_by: hold && hold !== "unread" ? hold.blocker : null }}
           />
         </div>
       </div>
@@ -172,7 +173,7 @@ export default async function OfferDetailPage({ params }: PageProps) {
             <div className="px-4 py-4 sm:px-6 w-full shrink-0 grid gap-4 items-start max-w-3xl lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
               {(next || backups || unformed) && (
                 <div className="space-y-4 lg:order-2">
-                  {unformed && <SignatureHold offerId={offer.id} brokerageId={offer.brokerage_id as string} listingId={listing?.id ?? null} />}
+                  {hold && <SignatureHold hold={hold} offerId={offer.id} listingId={listing?.id ?? null} />}
                   {next && <DealNextStep {...next} />}
                   {backups && <BackupOffersPanel {...backups} />}
                 </div>
@@ -234,10 +235,10 @@ function DealNextStep({ dealId, unread, states, closing }: { dealId: string; unr
  * what each person does next. Read-only: the required signers and the hold wording are the survivor's
  * (lib/compliance/signature-completeness.ts partySigners), the same rule the transaction gate refuses on.
  */
-async function SignatureHold({ offerId, brokerageId, listingId }: { offerId: string; brokerageId: string; listingId: string | null }) {
+async function signatureHold(offerId: string, brokerageId: string) {
   const db = await createClient()
   const [seller, buyer] = await Promise.all((["seller", "buyer"] as const).map((side) => partySigners(db, { brokerageId, offerId, side })))
-  if (!seller.ok || !buyer.ok) return <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm">Who still has to sign could not be read, so do not treat this offer as fully signed. Reload the page.</p>
+  if (!seller.ok || !buyer.ok) return "unread" as const
   // the transaction gate holds counters on their signers, so this says "not a contract" only where that is true
   if (!seller.isCounter) return null
   const people = [seller, buyer].flatMap((party, i) => {
@@ -261,6 +262,12 @@ async function SignatureHold({ offerId, brokerageId, listingId }: { offerId: str
     ["Buyer", owed.some((p) => p.side === "Buyer") ? "Sign the contract" : "Wait: the contract is not formed yet"],
   ]
   const law = join?.citation ? `${join.state} ${dower ? "dower" : join.trigger === "homestead" ? "homestead" : "community property"} rule, ${join.citation}${join.verified ? "" : " (not yet confirmed by counsel)"}` : null
+  return { people, seller, join, unsure, spouseUnnamed, spouseOwed, dower, blocker, next, law }
+}
+
+function SignatureHold({ hold, offerId, listingId }: { hold: NonNullable<Awaited<ReturnType<typeof signatureHold>>>; offerId: string; listingId: string | null }) {
+  if (hold === "unread") return <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm">Who still has to sign could not be read, so do not treat this offer as fully signed. Reload the page.</p>
+  const { people, seller, join, unsure, spouseUnnamed, spouseOwed, dower, blocker, next, law } = hold
   return (
     <section aria-label="Held for a signature" data-signature-hold="" className="rounded-lg border-2 border-red-300 overflow-hidden">
       <div className="bg-red-50 px-3 py-2.5 text-red-900">
@@ -287,7 +294,9 @@ async function SignatureHold({ offerId, brokerageId, listingId }: { offerId: str
         {next.map(([who, what]) => <div key={who} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-2 px-3 py-2 text-sm"><dt className="font-semibold">{who}</dt><dd>{what}</dd></div>)}
       </dl>
       {listingId && join && !join.spouse && <div className="border-t border-border p-3 pb-0"><SpouseJoinderAttest listingId={listingId} stateCode={join.state} /></div>}
-      {listingId && <div className="border-t border-border p-3"><Link href={`/dashboard/listings/${listingId}`} className="flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground">Open the listing</Link></div>}
+      {spouseOwed && join?.spouse && join.spouseEmail && <div className="border-t border-border p-3 pb-0"><SendToSpouseButton offerId={offerId} name={join.spouse} email={join.spouseEmail} what={dower ? "the dower release" : "the contract"} /></div>}
+      {join?.note && <p className="px-3 pt-2 text-xs text-muted-foreground">{join.note}</p>}
+      {listingId && <div className="border-t border-border p-3"><Link href={`/dashboard/listings/${listingId}`} className="flex min-h-11 items-center justify-center rounded-md border border-border px-4 text-sm font-medium">Open the listing</Link></div>}
     </section>
   )
 }

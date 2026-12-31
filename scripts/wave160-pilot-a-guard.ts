@@ -633,10 +633,42 @@ async function section9() {
   await sec("9d Arkansas carries both triggers", async () => {
     const { SPOUSAL_JOINDER_STATES } = await load("lib/compliance/signature-completeness.ts")
     const ar = SPOUSAL_JOINDER_STATES.AR
-    check("dower decides, homestead is kept with its citation, both unverified", ar.trigger === "dower" && ar.also?.trigger === "homestead" && /18-12-403/.test(ar.also.citation) && /28-11-301/.test(ar.citation) && ar.verified === false, ar)
+    // RULE MOVED BY THE LEGAL LANE: verified 2026-12-30, cited §§ 18-12-402 and 18-12-403
+    check("dower decides, both statutes are cited as verified, with the source date and the acknowledgment note", ar.trigger === "dower" && ar.also?.trigger === "homestead" && /18-12-403/.test(ar.also.citation) && /18-12-402/.test(ar.citation) && ar.verified === true && /2026-12-30/.test(ar.read ?? "") && /does not satisfy/.test(ar.note ?? ""), ar)
     await setup("AR", { spouse_joinder: { fact: "married" } })
     const r = await send()
-    check("an Arkansas married seller is held, and 'not the homestead' is refused", !r.sent && /28-11-301 and Ark\. Code § 18-12-403/.test(r.error) && (await attest("not_homestead")).success === false, r)
+    check("an Arkansas married seller is held, and 'not the homestead' is refused", !r.sent && /18-12-402 and Ark\. Code § 18-12-403/.test(r.error) && /does not satisfy/.test(r.error) && (await attest("not_homestead")).success === false, r)
+  })
+}
+
+async function section10() {
+  const { signatureRoleOf } = await load("lib/esign/addendum-signature-rules.ts")
+  const review = async (state: string, fact: string | null, opts: { listing?: boolean } = {}) => {
+    await chainWorld()
+    Object.assign(F.db.tables.listings[0], { state, seller_contact_id: SELLER, metadata: fact ? { spouse_joinder: { fact, spouse_name: "Marco Ferry", spouse_email: "marco@example.com" } } : {} })
+    Object.assign(F.db.tables.contacts.find((c: Row) => c.id === SELLER)!, { first_name: "Rosalind", last_name: "Ferry", email: "rosalind@example.com" })
+    const txn = u(960)
+    F.db.tables.transactions = [{ id: txn, brokerage_id: B, agent_id: F.db.tables.offers[0].agent_id, buyer_contact_id: null, seller_contact_id: SELLER, listing_id: opts.listing === false ? null : L, property_state: state, property_address: "14 Cedar Run" }]
+    F.db.tables.transaction_participants = []
+    F.db.tables.contract_term_versions = [{ id: u(962), brokerage_id: B, transaction_id: txn, root_offer_id: null, offer_id: null, document_id: null, source: "offer", status: "executed", terms: { purchase_price: 403000 }, executed_at: "2027-03-01T00:00:00Z", evidence: {}, version_no: 1, created_at: "2027-03-01T00:00:00Z" }, { id: u(961), brokerage_id: B, transaction_id: txn, root_offer_id: null, offer_id: null, document_id: null, source: "amendment", status: "proposed", terms: {}, evidence: {}, version_no: 2 }]
+    const { reviewAddendumSignatures } = await load("lib/esign/addendum-signature-request.ts")
+    const r = await quiet<any>(() => reviewAddendumSignatures(F.db, { userId: AU, brokerageId: B, userType: "broker", teamId: null }, { versionId: u(961) }, { governing: null, esignChoice: async () => ({ ok: true, kind: "manual", providerName: "manual" }) } as never))
+    return { r, names: (r.plan?.recipients ?? []).map((x: Row) => `${x.name}:${x.role}`), holds: (r.plan?.blockers ?? []).filter((b: Row) => b.code === "spouse_joinder").map((b: Row) => String(b.message)) }
+  }
+  await sec("10a an amendment's signer plan carries the spouse", async () => {
+    const fl = await review("FL", "married"), oh = await review("OH", "married")
+    check("a Florida homestead and an Ohio dower amendment list the spouse before approval", [fl, oh].every((x) => x.names.includes("Marco Ferry:spouse") && x.holds.length === 0), { fl, oh })
+    const single = await review("FL", "unmarried"), none = await review("CO", null), unsure = await review("FL", null)
+    check("[control] 'not married' adds nobody, a state with no spouse rule is unaffected, an unrecorded status is held by name", single.names.length > 0 && !single.names.some((n: string) => /spouse/.test(n)) && single.holds.length === 0 && none.holds.length === 0 && !none.names.some((n: string) => /spouse/.test(n)) && /Confirm the seller's marital status/.test(unsure.holds[0] ?? ""), { single, none, unsure })
+  })
+  await sec("10b an amendment with no listing", async () => {
+    const viaTxn = await review("FL", "married"), lost = await review("FL", "married", { listing: false }), elsewhere = await review("CO", null, { listing: false })
+    check("the listing is resolved through the transaction; without one a joinder state is held with a named reason and others pass", viaTxn.names.includes("Marco Ferry:spouse") && /not linked to a listing.*FL law/.test(lost.holds[0] ?? "") && elsewhere.holds.length === 0, { viaTxn, lost, elsewhere })
+  })
+  await sec("10c the held offer sends the spouse the signed paper through the offer send", async () => {
+    const src = code("app/actions/buyer-offer/submit-for-signature.ts")
+    check("the spouse-only send keeps the accepted offer's status and envelope and attaches the signed paper", /spouseOnly \? spousePaper : packetDocs/.test(src) && src.indexOf("if (spouseOnly) {\n    // ") < src.indexOf("activity_type: OFFER_EVENT.SIGNATURE_REQUESTED") && /spouse_signature_request/.test(src))
+    check("the page's button is that send", /submitForSignature\(\{ offerId, signers: \[\{ name, email, role: "spouse" \}\] \}\)/.test(code("app/crm/contacts/[contactId]/offers/[offerId]/offer-actions-bar.tsx")))
   })
 }
 
@@ -656,6 +688,7 @@ async function main() {
   await section7()
   await section8()
   await section9()
+  await section10()
 
   await sec("6  the signed deal's board: contingencies, next action by party, money, signature state (SIMULATED database, real render)", async () => {
     await packetWorld()

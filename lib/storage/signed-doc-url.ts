@@ -883,3 +883,16 @@ export function openVideoPlayerGrant(sealer: ShareGrantSealer, raw: string | nul
   const claim: VideoPlayerClaim = { source: g.s === "p" ? "ai_video_project" : "remotion_render", rowId: g.i, brokerageId: g.b, contactId: typeof g.c === "string" ? g.c : null, expiresAt: new Date(g.e * 1000).toISOString() }
   return { state: g.e * 1000 > now.getTime() ? "valid" : "expired", claim }
 }
+
+/**
+ * A stored document reference as a link an e-sign provider can fetch, minted at use (call it only after the caller's gate). The
+ * stored value is a `docref://` reference or an older signed URL, read by the one parser; the lifetime is the signer's ceiling
+ * (one hour), never a persisted link. `issue` is the caller's `issueBucketObjectUrl` (this module stays free of the bucket layer).
+ * Used by the addendum send and the spouse's send.
+ */
+export async function signableDocumentUrl(svc: unknown, storageUrl: string, issue: (svc: never, input: { bucket: any; objectPath: string; ttlSeconds: number }) => Promise<{ ok: boolean; url?: string }>): Promise<string | null> {
+  const ref = parseDocumentRef(storageUrl)
+  if (!ref) return /^https?:\/\//i.test(storageUrl) ? storageUrl : null
+  const issued = await issue(svc as never, { bucket: ref.bucket, objectPath: ref.path, ttlSeconds: DOC_LINK_TTL_CEILING_SECONDS })
+  return issued.ok ? issued.url ?? null : null
+}
