@@ -1,0 +1,92 @@
+export async function executeAdManagerAction(actionId: string, approverUserId: string): Promise<AdActionResult> {
+  const svc = createServiceClient()
+  // A request addressed to one payer is left waiting for them (OI-W160-1) — not claimed, so not consumed.
+  const read = () => svc.from("ad_manager_actions").select("brokerage_id, action_type, action_input").eq("id", actionId).maybeSingle()
+  let { data: queued, error: queuedErr } = await read()
+  const q = queued as { brokerage_id?: string; action_type?: string; action_input?: { campaign_id?: string } | null } | null
+  if (!queuedErr && q?.action_type === "launch_ad_campaign" && q.brokerage_id && q.action_input?.campaign_id) {
+    await settleAdLaunchRequests(svc, q.brokerage_id, q.action_input.campaign_id)
+    ;({ data: queued, error: queuedErr } = await read())
+  }
+  if (queuedErr) return { status: "skipped", result: { reason: `the request could not be read: ${queuedErr.message}` } }
+  const input = (queued as { action_input?: { release_user_id?: string; waits_for?: string } | null } | null)?.action_input
+  if (input?.release_user_id && input.release_user_id !== approverUserId) return { status: "skipped", result: { reason: input.waits_for === "your team lead" ? "this is paid from the team's ad account, so only that team's lead can release this spend" : "only the agent whose own ad account pays can release this spend" } }
+  const { data: claimed, error: actionClaimErr } = await svc.from("ad_manager_actions")
+    .update({ status: "executing", approved_at: new Date().toISOString(), approved_by: approverUserId })
+    .eq("id", actionId)
+    .in("status", ["proposed", "approved"])
+    .select("brokerage_id, action_type, action_input")
+    .single()
+  if (actionClaimErr) console.error(`[ad-manager] action claim refused: ${actionClaimErr.message}`)
+  if (!claimed) return { status: "skipped", result: { reason: "not in proposed/approved state" } }
+  const row = claimed as { brokerage_id: string; action_type: string; action_input: Record<string, unknown> }
+
+  let outcome: AdActionResult
+  try {
+    outcome = await runAdHandler(row.action_type, row.brokerage_id, row.action_input, svc, approverUserId)
+  } catch (e) {
+    outcome = { status: "failed", result: { error: (e as Error).message } }
+  }
+  const { error: actionOutcomeErr } = await svc.from("ad_manager_actions").update({ status: outcome.status, result: outcome.result, executed_at: new Date().toISOString() }).eq("id", actionId)
+  if (actionOutcomeErr) console.error(`[ad-manager] action outcome NOT recorded: ${actionOutcomeErr.message}`)
+  return outcome
+}
+
+/** Why this may not be recorded as the payer, or null. Fail closed: an owner that cannot be read is not written. */
+async function payerOwnerProblem(svc: ReturnType<typeof createServiceClient>, brokerageId: string, payer: { owner_type: string; owner_id: string }): Promise<string | null> {
+  if (payer.owner_type === "brokerage") return payer.owner_id === brokerageId ? null : "this ad account is recorded to another brokerage"
+  if (payer.owner_type === "team") {
+    const { data, error } = await svc.from("teams").select("id, deleted_at").eq("id", payer.owner_id).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return `the team that owns this ad account could not be read (${error.message})`
+    return data && !(data as { deleted_at?: string | null }).deleted_at ? null : "the team that owns this ad account is not an active team of this brokerage — reconnect the account"
+  }
+  const { data: user, error } = await svc.from("users").select("id, deleted_at").eq("id", payer.owner_id).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return `the person who owns this ad account could not be read (${error.message})`
+  const { data: agent, error: agentErr } = await svc.from("agents").select("is_active").eq("user_id", payer.owner_id).eq("brokerage_id", brokerageId).maybeSingle()
+  if (agentErr) return `the person who owns this ad account could not be read (${agentErr.message})`
+  return user && !(user as { deleted_at?: string | null }).deleted_at && (agent as { is_active?: boolean | null } | null)?.is_active !== false
+    ? null : "the person who owns this ad account is not an active member of this brokerage — reconnect the account"
+}
+
+/**
+ * WHOSE MONEY A LAUNCH SPENDS, AND WHO MAY RELEASE IT (owner 2026-12-29: ads are brokerage, team or agent level). THE ONE
+ * level-aware check — the card, the approval queue's handler, Try again and the switch-on all ask it. The level is read from the
+ * ad account the launch actually uses (lib/ads/connection-status.ts resolveAdAccount — the row loadConnectorCredential reads):
+ *   brokerage → the approver bar (AGENT_ACTION_APPROVER_USER_TYPES);
+ *   team      → that team's lead (teams.team_lead_id) or the approver bar;
+ *   agent     → the account's owner and nobody else (OI-W160-1).
+ * Anything the schema cannot tell (no account, a team that does not resolve, a platform whose credential lives elsewhere) is brokerage.
+ * An AI seat is refused. `mayRequest` false = not even a request is filed.
+ */
+export interface AdSpendAuthority {
+app/actions/command-center.ts:18:import { executeAdManagerAction } from "@/lib/ads/ad-manager"
+app/actions/command-center.ts:624:    ? await executeAdManagerAction(params.actionId, actor.userId)
+lib/ads/ad-creator.ts:759:  const out = open?.length ? await M.executeAdManagerAction((open[0] as { id: string }).id, userId) : await M.launchCampaignAsApprover(brokerageId, campaignId, userId)
+lib/ads/ad-manager.ts:12: *      stamps approved_by → executeAdManagerAction runs it. Nothing self-fires.
+lib/ads/ad-manager.ts:245: * THE LAUNCH HALF OF THE LOOP. `executeAdManagerAction` could launch a campaign
+    </div>
+  )
+}
+
+/** Ads Manager action: the spend move the operator is authorizing (launch/pause/budget). */
+function AdActionPreview({ input, actionType }: { input: Record<string, unknown>; actionType: string }) {
+  const newBudget = input.new_daily_budget as number | null
+  const label: Record<string, string> = {
+    launch_ad_campaign: "Launch campaign", pause_ad_campaign: "Pause campaign",
+    shift_ad_budget: "Shift daily budget", scale_ad_creative: "Scale winning campaign",
+  }
+  return (
+    <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1">
+      <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <span>Authorize this ad-spend action</span>
+        <Badge className="bg-rose-100 text-rose-800">{label[actionType] ?? actionType}</Badge>
+      </div>
+      {newBudget != null && <div className="text-sm font-medium">New daily budget: ${newBudget}/day</div>}
+      <div className="text-[11px] text-muted-foreground">Spend moves only on your approval, and the server caps it.</div>
+    </div>
+  )
+}
+
+/** Ad creative: the headline/copy/CTA that will run as a paid ad. */
+function AdCreativePreview({ input }: { input: Record<string, unknown> }) {
+  const headline = (input.headline as string | null) ?? ""
